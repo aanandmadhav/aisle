@@ -22,28 +22,7 @@ export function DriveControls({ template }: { template: StoreTemplate }) {
   const hasLooked = useShop((s) => s.hasLooked);
 
   return (
-    <div className="flex flex-col items-end gap-2">
-      {/*
-        Looking around is the half of the controls with no button to press, so
-        it is the half that has to be written down. It retires on the first
-        drag: an instruction you have already followed is just clutter.
-      */}
-      <p
-        aria-hidden={hasLooked}
-        className={`pointer-events-none max-w-[15.5rem] rounded-xl px-3 py-2 text-right text-[11.5px] leading-snug text-white/55 transition-opacity duration-500 ${
-          hasLooked ? "opacity-0" : "opacity-100"
-        }`}
-        style={{
-          background: "rgba(10,12,17,0.62)",
-          backdropFilter: "blur(6px)",
-        }}
-      >
-        <span className="font-medium text-white/85">
-          Drag anywhere to look around.
-        </span>{" "}
-        Scroll or pinch to zoom.
-      </p>
-
+    <div className="flex flex-col items-end gap-1.5">
       <div className="pointer-events-auto grid grid-cols-3 grid-rows-2 gap-1.5">
         <div />
         <Pad label="Drive forward" glyph="W" driveKey="w" accent={accent} />
@@ -52,6 +31,25 @@ export function DriveControls({ template }: { template: StoreTemplate }) {
         <Pad label="Drive back" glyph="S" driveKey="s" accent={accent} />
         <Pad label="Drive right" glyph="D" driveKey="d" accent={accent} />
       </div>
+
+      {/*
+        Looking around is the half of the controls with no button to press, so
+        it is the half that has to be written down. One line, under the pads,
+        and gone on the first drag: an instruction you have already followed is
+        just something in the way of the shop.
+      */}
+      <p
+        aria-hidden={hasLooked}
+        className={`pointer-events-none whitespace-nowrap rounded-lg px-2.5 py-1 text-[10.5px] leading-none text-white/60 transition-opacity duration-500 ${
+          hasLooked ? "opacity-0" : "opacity-100"
+        }`}
+        style={{
+          background: "rgba(10,12,17,0.62)",
+          backdropFilter: "blur(6px)",
+        }}
+      >
+        Drag to look &middot; scroll to zoom
+      </p>
     </div>
   );
 }
