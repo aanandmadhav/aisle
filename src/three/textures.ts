@@ -43,6 +43,79 @@ function loadImageTexture(url: string): THREE.Texture {
   return texture;
 }
 
+/**
+ * A brand asset recoloured on a canvas.
+ *
+ * Merchants hand over one logo, almost always black artwork on transparency,
+ * and half the templates are dark rooms. Rather than ask for a second export
+ * we treat the alpha channel as a mask and paint through it, so the one file
+ * they already have works on any wall.
+ *
+ * Omit the tint to use the artwork as supplied, which is what photographs and
+ * full-colour panels want.
+ */
+export interface BrandTextureOptions {
+  /** Paint the artwork through its own alpha in this colour. */
+  tint?: string;
+  /**
+   * Fractional band of the source to keep, measured from the top. Logo files
+   * are usually a wide mark centred on a square canvas, and a square panel
+   * wastes most of a counter face.
+   */
+  crop?: { y: number; h: number };
+  /** Tile the mark horizontally, for a frieze across a whole wall. */
+  repeatX?: number;
+}
+
+export function getBrandTexture(
+  url: string,
+  { tint, crop, repeatX = 1 }: BrandTextureOptions = {}
+): THREE.Texture {
+  const key = `brand:${url}:${tint ?? "as-is"}:${
+    crop ? `${crop.y}-${crop.h}` : "full"
+  }:x${repeatX}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+
+  const canvas = document.createElement("canvas");
+  // Something has to exist before the image arrives, or three uploads a
+  // zero-by-zero texture and warns.
+  canvas.width = 8;
+  canvas.height = 8;
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  if (repeatX !== 1) {
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.repeat.set(repeatX, 1);
+  }
+
+  const image = new Image();
+  image.crossOrigin = "anonymous";
+  image.onload = () => {
+    const sy = crop ? Math.round(image.height * crop.y) : 0;
+    const sh = crop ? Math.round(image.height * crop.h) : image.height;
+    const max = 1024;
+    const scale = Math.min(1, max / Math.max(image.width, sh));
+    canvas.width = Math.round(image.width * scale);
+    canvas.height = Math.round(sh * scale);
+    const ctx = canvas.getContext("2d")!;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(image, 0, sy, image.width, sh, 0, 0, canvas.width, canvas.height);
+    if (tint) {
+      ctx.globalCompositeOperation = "source-in";
+      ctx.fillStyle = tint;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.globalCompositeOperation = "source-over";
+    }
+    texture.needsUpdate = true;
+  };
+  image.src = url;
+
+  cache.set(key, texture);
+  return texture;
+}
+
 function drawWrapperTexture(product: Product): THREE.Texture {
   const W = 256;
   const H = 448;

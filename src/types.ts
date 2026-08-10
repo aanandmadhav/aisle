@@ -56,6 +56,17 @@ export interface Collection {
   products: Product[];
 }
 
+/**
+ * Merchant artwork for the room. Always optional: a store with none of this
+ * still opens, which is the point of the whole product.
+ */
+export interface StoreBranding {
+  /** Wordmark or mark. Black on transparency is fine, it gets tinted. */
+  logo?: string;
+  /** Panels for the side walls, hung in order. Artwork, not logos. */
+  wallArt?: string[];
+}
+
 export interface StoreData {
   handle: string;
   name: string;
@@ -66,6 +77,8 @@ export interface StoreData {
   /** Demo stores show the checkout permalink instead of navigating to it. */
   demo?: boolean;
   collections: Collection[];
+  /** Kept out of the importer's output so a re-import never wipes it. */
+  branding?: StoreBranding;
 }
 
 /** Physical dimensions of one shelf run, in metres. */

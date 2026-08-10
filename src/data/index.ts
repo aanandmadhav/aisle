@@ -2,6 +2,13 @@ import type { StoreData } from "@/types";
 import { playerOne } from "./player-one";
 import { demoChocolate } from "./demo-chocolate";
 import { demoSkincare } from "./demo-skincare";
+import { branding } from "./branding";
+
+/** Artwork is merged in here, so the generated store files stay disposable. */
+function dressed(store: StoreData): StoreData {
+  const brand = branding[store.handle];
+  return brand ? { ...store, branding: brand } : store;
+}
 
 /**
  * Local store registry.
@@ -10,9 +17,9 @@ import { demoSkincare } from "./demo-skincare";
  * returns the identical StoreData shape. Nothing downstream changes.
  */
 export const stores: Record<string, StoreData> = {
-  [playerOne.handle]: playerOne,
-  [demoChocolate.handle]: demoChocolate,
-  [demoSkincare.handle]: demoSkincare,
+  [playerOne.handle]: dressed(playerOne),
+  [demoChocolate.handle]: dressed(demoChocolate),
+  [demoSkincare.handle]: dressed(demoSkincare),
 };
 
 export const storeList: StoreData[] = Object.values(stores);

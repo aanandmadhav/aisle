@@ -2,23 +2,36 @@
 
 import { useMemo } from "react";
 import { MeshReflectorMaterial } from "@react-three/drei";
-import type { GondolaSpec, StoreTemplate } from "@/types";
-import { CEILING_HEIGHT, type RoomBounds } from "./layout";
-import { getSignTexture } from "./textures";
+import type { GondolaSpec, StoreBranding, StoreTemplate } from "@/types";
+import { CEILING_HEIGHT, COUNTER, counterPose, type RoomBounds } from "./layout";
+import { getBrandTexture, getSignTexture } from "./textures";
+import { wasTap } from "./input";
+import { useShop } from "@/state/useShop";
 
 interface Props {
   template: StoreTemplate;
   room: RoomBounds;
   gondolas: GondolaSpec[];
   storeName: string;
+  branding?: StoreBranding;
   onFloorPointerUp: (point: [number, number, number]) => void;
 }
+
+/** The band of a square logo file the wordmark actually occupies. */
+const LOGO_BAND = { y: 0.3, h: 0.4 };
 
 /**
  * Shell of the store: floor, walls, ceiling, tube lighting and signage.
  * Everything is a scaled box, so there is nothing to download.
  */
-export function Room({ template, room, gondolas, storeName, onFloorPointerUp }: Props) {
+export function Room({
+  template,
+  room,
+  gondolas,
+  storeName,
+  branding,
+  onFloorPointerUp,
+}: Props) {
   const p = template.palette;
   const neonA = p.neonA ?? "#fff6e8";
   const neonB = p.neonB ?? "#fff6e8";
@@ -26,11 +39,48 @@ export function Room({ template, room, gondolas, storeName, onFloorPointerUp }: 
   const depth = room.maxZ - room.minZ;
   const cx = (room.minX + room.maxX) / 2;
   const cz = (room.minZ + room.maxZ) / 2;
+  const dark = Boolean(template.reflectiveFloor);
+  const setCartOpen = useShop((s) => s.setCartOpen);
 
   const sign = useMemo(
     () => getSignTexture(storeName, p.accent, p.signageInk),
     [storeName, p.accent, p.signageInk]
   );
+
+  // Merchant logos arrive as black artwork on transparency and half the
+  // templates are night-time rooms, so the mark is painted through its own
+  // alpha rather than asking for a second export.
+  const inkOnWall = dark ? "#ffffff" : "#14161c";
+  // The frieze is architecture, not signage. At full white it outshines the
+  // neon it is supposed to sit behind, and bloom turns it into a smear.
+  const inkOnFrieze = dark ? "#93a0b5" : "#2a2e38";
+  // One mark per walkway, near enough. A single centred logo is invisible from
+  // every aisle but the middle one, because the first rail is in the way.
+  const friezeTiles = Math.max(3, Math.round(width / 3.2));
+  const logoWall = useMemo(
+    () =>
+      branding?.logo
+        ? getBrandTexture(branding.logo, {
+            tint: inkOnFrieze,
+            crop: LOGO_BAND,
+            repeatX: friezeTiles,
+          })
+        : null,
+    [branding?.logo, inkOnFrieze, friezeTiles]
+  );
+  const logoCounter = useMemo(
+    () =>
+      branding?.logo
+        ? getBrandTexture(branding.logo, { tint: inkOnWall, crop: LOGO_BAND })
+        : null,
+    [branding?.logo, inkOnWall]
+  );
+  const art = useMemo(
+    () => (branding?.wallArt ?? []).slice(0, 4).map((url) => getBrandTexture(url)),
+    [branding?.wallArt]
+  );
+
+  const counter = useMemo(() => counterPose(room), [room]);
 
   // One tube down the middle of each walkway.
   const walkways = useMemo(() => {
@@ -42,6 +92,26 @@ export function Room({ template, room, gondolas, storeName, onFloorPointerUp }: 
     }
     return xs;
   }, [gondolas, room.minX, room.maxX]);
+
+  // Artwork alternates walls so the room does not lean to one side.
+  const artPanels = useMemo(
+    () =>
+      art.map((texture, i) => {
+        const side = i % 2 === 0 ? -1 : 1;
+        const run = i < 2 ? 0.34 : 0.66;
+        return {
+          texture,
+          key: `art-${i}`,
+          position: [
+            side < 0 ? room.minX + 0.09 : room.maxX - 0.09,
+            2.05,
+            room.minZ + depth * run,
+          ] as [number, number, number],
+          rotationY: side < 0 ? Math.PI / 2 : -Math.PI / 2,
+        };
+      }),
+    [art, room.minX, room.maxX, room.minZ, depth]
+  );
 
   return (
     <group>
@@ -107,21 +177,80 @@ export function Room({ template, room, gondolas, storeName, onFloorPointerUp }: 
       <Wall position={[room.maxX, CEILING_HEIGHT / 2, cz]} args={[0.12, CEILING_HEIGHT, depth]} color={p.wall} />
 
       {/*
+        The mark on the far wall, which is the one surface a shopper faces for
+        the whole walk in. Emissive rather than lit, so it reads at the far end
+        of a dark room without adding a light the floor has to reflect.
+      */}
+      {logoWall && (
+        <group position={[cx, 2.55, room.minZ + 0.08]}>
+          {/*
+            A frieze rather than one centred mark. Hung once in the middle it
+            reads beautifully in plan and is behind a rail from every walkway a
+            shopper actually stands in. Repeated, every aisle ends on the brand.
+          */}
+          <mesh>
+            <planeGeometry args={[width, (width / friezeTiles) * LOGO_BAND.h]} />
+            <meshBasicMaterial map={logoWall} transparent toneMapped={false} fog={false} />
+          </mesh>
+          <pointLight
+            position={[0, -0.4, 1.4]}
+            color={p.neonB ?? p.accent}
+            intensity={dark ? 14 : 4}
+            distance={13}
+            decay={2}
+          />
+        </group>
+      )}
+
+      {artPanels.map((panel) => (
+        <mesh
+          key={panel.key}
+          position={panel.position}
+          rotation={[0, panel.rotationY, 0]}
+        >
+          <planeGeometry args={[2.1, 2.1]} />
+          <meshBasicMaterial map={panel.texture} transparent toneMapped={false} />
+        </mesh>
+      ))}
+
+      {/*
         Checkout counter, with the brand sign above it on the entrance wall.
         Putting the name on the far wall instead reads fine in plan and badly
         in perspective: it collides with every aisle header down the room.
       */}
-      <group position={[room.maxX - 2.4, 0, room.maxZ - 2.6]}>
-        <mesh position={[0, 0.5, 0]} castShadow>
-          <boxGeometry args={[2.4, 1, 0.75]} />
+      <group position={[counter.position.x, 0, counter.position.z]}>
+        <mesh
+          position={[0, COUNTER.height / 2, 0]}
+          castShadow
+          onPointerUp={() => {
+            if (wasTap()) setCartOpen(true);
+          }}
+          onPointerOver={() => {
+            document.body.style.cursor = "pointer";
+          }}
+          onPointerOut={() => {
+            document.body.style.cursor = "";
+          }}
+        >
+          <boxGeometry args={[COUNTER.width, COUNTER.height, COUNTER.depth]} />
           <meshStandardMaterial color={p.shelf} roughness={0.55} metalness={0.2} />
         </mesh>
-        <mesh position={[0, 1.03, 0]}>
-          <boxGeometry args={[2.52, 0.06, 0.87]} />
+        <mesh position={[0, COUNTER.height + 0.03, 0]}>
+          <boxGeometry args={[COUNTER.width + 0.12, 0.06, COUNTER.depth + 0.12]} />
           <meshStandardMaterial color={p.shelfFrame} roughness={0.4} metalness={0.6} />
         </mesh>
-        <mesh position={[0, 0.14, 0.39]}>
-          <boxGeometry args={[2.3, 0.03, 0.02]} />
+
+        {/* Branding across the face the shopper walks up to. */}
+        {logoCounter && (
+          <mesh position={[0, 0.58, -COUNTER.depth / 2 - 0.01]} rotation={[0, Math.PI, 0]}>
+            <planeGeometry args={[2.05, 0.82]} />
+            <meshBasicMaterial map={logoCounter} transparent toneMapped={false} />
+          </mesh>
+        )}
+
+        {/* Light strip along the kick, on the side people approach from. */}
+        <mesh position={[0, 0.14, -COUNTER.depth / 2 - 0.01]}>
+          <boxGeometry args={[COUNTER.width - 0.1, 0.03, 0.02]} />
           <meshStandardMaterial
             color={p.accent}
             emissive={p.accent}
@@ -129,10 +258,21 @@ export function Room({ template, room, gondolas, storeName, onFloorPointerUp }: 
             toneMapped={false}
           />
         </mesh>
-        <pointLight position={[0, 1.7, 0.5]} color={p.accent} intensity={9} distance={7} decay={2} />
+
+        {/* Backlit halo above the till, so it is findable from down the room. */}
+        <mesh position={[0, 2.1, 0.1]}>
+          <boxGeometry args={[COUNTER.width + 0.3, 0.04, 0.04]} />
+          <meshStandardMaterial
+            color={p.neonB ?? p.accent}
+            emissive={p.neonB ?? p.accent}
+            emissiveIntensity={3.6}
+            toneMapped={false}
+          />
+        </mesh>
+        <pointLight position={[0, 1.7, -0.5]} color={p.accent} intensity={9} distance={7} decay={2} />
       </group>
 
-      <mesh position={[room.maxX - 2.4, 2.35, room.maxZ - 0.09]} rotation={[0, Math.PI, 0]}>
+      <mesh position={[counter.position.x, 2.35, room.maxZ - 0.09]} rotation={[0, Math.PI, 0]}>
         <planeGeometry args={[3.4, 3.4 * 0.156]} />
         <meshBasicMaterial map={sign} toneMapped={false} transparent />
       </mesh>

@@ -16,8 +16,22 @@ export function Hud({
   const cart = useShop((s) => s.cart);
   const setCartOpen = useShop((s) => s.setCartOpen);
   const hasMoved = useShop((s) => s.hasMoved);
+  const atCounter = useShop((s) => s.atCounter);
   const count = cartCount(cart);
   const dark = Boolean(template.reflectiveFloor);
+
+  // Finishing at the till should not mean hunting for a button, so the key
+  // already under a driving hand does it too.
+  useEffect(() => {
+    if (!atCounter || count === 0) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== "e" && e.key !== "Enter") return;
+      e.preventDefault();
+      setCartOpen(true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [atCounter, count, setCartOpen]);
 
   return (
     <>
@@ -62,18 +76,73 @@ export function Hud({
         <DriveControls template={template} />
       </div>
 
-      {!hasMoved && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-44 z-20 flex justify-center px-4 sm:bottom-32">
-          <p className="rounded-full bg-neutral-950/78 px-4 py-2 text-center text-[12px] font-medium text-white/80 backdrop-blur-sm">
-            <span className="font-mono">WASD</span> or the arrows to drive,
-            drag to swing the camera, scroll or pinch to zoom. Tap the floor to
-            go there, tap a garment to see it.
-          </p>
-        </div>
+      {atCounter ? (
+        <CounterPrompt
+          template={template}
+          count={count}
+          onCheckout={() => setCartOpen(true)}
+        />
+      ) : (
+        !hasMoved && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-44 z-20 flex justify-center px-4 sm:bottom-32">
+            <p className="max-w-md rounded-2xl bg-neutral-950/78 px-4 py-2.5 text-center text-[12px] font-medium leading-relaxed text-white/80 backdrop-blur-sm">
+              <span className="font-mono">WASD</span> or the arrows to drive,
+              drag to swing the camera, scroll or pinch to zoom. Tap the floor
+              to go there, tap a garment to see it. When you are done, take the
+              trolley to the counter by the entrance.
+            </p>
+          </div>
+        )
       )}
 
       <HoverTag />
     </>
+  );
+}
+
+/**
+ * What the counter says when you park at it.
+ *
+ * An empty trolley gets told so plainly rather than being offered a dead
+ * checkout button, which is the difference between a shop and a form.
+ */
+function CounterPrompt({
+  template,
+  count,
+  onCheckout,
+}: {
+  template: StoreTemplate;
+  count: number;
+  onCheckout: () => void;
+}) {
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-44 z-20 flex justify-center px-4 sm:bottom-32">
+      <div className="pointer-events-auto flex items-center gap-3 rounded-2xl border border-white/12 bg-neutral-950/85 px-4 py-3 backdrop-blur-md">
+        <div>
+          <p className="text-[13px] font-semibold text-white">
+            {count > 0 ? "Checkout" : "Nothing in the trolley yet"}
+          </p>
+          <p className="mt-0.5 text-[11px] leading-snug text-white/45">
+            {count > 0
+              ? `${count} ${count === 1 ? "item" : "items"} ready to pay for on Shopify`
+              : "Pick something off a rail and come back"}
+          </p>
+        </div>
+        {count > 0 && (
+          <button
+            type="button"
+            onClick={onCheckout}
+            className="rounded-xl px-4 py-2.5 text-[13px] font-semibold text-white transition-transform active:scale-95"
+            style={{ background: template.palette.accent }}
+          >
+            Pay
+            <span className="ml-2 hidden font-mono text-[10px] text-white/60 sm:inline">
+              E
+            </span>
+          </button>
+        )}
+      </div>
+    </div>
   );
 }
 

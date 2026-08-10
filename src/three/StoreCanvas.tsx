@@ -16,6 +16,7 @@ import {
   spawnPose,
 } from "./layout";
 import { Room } from "./Room";
+import { Checkout } from "./Checkout";
 import { Gondola } from "./Gondola";
 import { Rail } from "./Rail";
 import { Merchandise } from "./Merchandise";
@@ -180,8 +181,11 @@ export function StoreCanvas({ store }: { store: StoreData }) {
           room={room}
           gondolas={gondolas}
           storeName={store.name}
+          branding={store.branding}
           onFloorPointerUp={onFloorPointerUp}
         />
+
+        <Checkout room={room} template={template} />
 
         {gondolas.map((g) =>
           g.kind === "rail" && template.rail ? (

@@ -359,3 +359,32 @@ export function spawnPose(
     pitch: -0.05,
   };
 }
+
+/** Footprint of the checkout counter. */
+export const COUNTER = {
+  width: 2.4,
+  depth: 0.75,
+  height: 1,
+};
+
+/**
+ * How close the trolley has to be before the counter becomes usable.
+ *
+ * Generous on purpose. Making the shopper park precisely turns the last step
+ * of a purchase into a driving test.
+ */
+export const COUNTER_RANGE = 2.6;
+
+/**
+ * Where the counter stands: just inside the entrance, on the right.
+ *
+ * Both the room and the proximity check read this, so the till you can see is
+ * always the till you can reach.
+ */
+export function counterPose(room: RoomBounds) {
+  return {
+    position: new THREE.Vector3(room.maxX - 2.4, 0, room.maxZ - 2.6),
+    /** The face a shopper walks up to points back down the room. */
+    facing: new THREE.Vector3(room.maxX - 2.4, 0, room.maxZ - 2.6 - COUNTER.depth),
+  };
+}
