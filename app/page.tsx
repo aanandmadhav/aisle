@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import Link from "next/link";
-import { DemoStage } from "@/ui/DemoStage";
+import { DemoCard } from "@/ui/DemoCard";
 import { PledgeForm } from "@/ui/PledgeForm";
 import { getStore } from "@/data";
 import { templateList } from "@/templates";
@@ -104,16 +104,17 @@ export default function Home() {
 
       {/* Demo */}
       <section id="demo" className="mx-auto max-w-5xl scroll-mt-20 px-6">
-        <DemoStage
+        <DemoCard
           href={`/s/${DEMO_HANDLE}`}
           poster="/marketing/hero-aisle.webp"
           label="Player One, Chennai"
           meta={`${skus} real products · ${store?.collections.length ?? 0} aisles · live Shopify checkout`}
         />
         <p className="mt-4 max-w-2xl text-[13.5px] leading-relaxed text-white/40">
-          This is not a video. It is a real streetwear catalogue, at real prices,
-          and the basket really does open a Shopify checkout. Drag to look
-          around, WASD or the arrows to drive, tap a garment to pick it up.
+          This is not a video. It opens the real store, on a real streetwear
+          catalogue at real prices, and the basket really does hand off to a
+          Shopify checkout. Drag to look around, WASD or the arrows to drive,
+          tap a garment to pick it up.
         </p>
       </section>
 
@@ -214,7 +215,7 @@ export default function Home() {
               <img
                 src={portrait}
                 alt="Aanand Madhav"
-                className="h-36 w-36 rounded-2xl object-cover sm:h-44 sm:w-44"
+                className="h-36 w-36 rounded-2xl bg-white object-cover sm:h-44 sm:w-44"
               />
             ) : (
               <div className="flex h-36 w-36 items-center justify-center rounded-2xl border border-white/12 bg-white/[0.03] font-mono text-2xl font-bold tracking-[0.1em] text-white/40 sm:h-44 sm:w-44">
