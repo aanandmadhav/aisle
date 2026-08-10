@@ -95,6 +95,119 @@ function drawWrapperTexture(product: Product): THREE.Texture {
   return texture;
 }
 
+/**
+ * Swing ticket on a garment's chest, carrying its size. Only a handful of
+ * distinct labels exist in a store, so these cache down to a few textures.
+ */
+export function getSizeTagTexture(label: string): THREE.Texture {
+  const key = `size:${label}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+
+  const W = 128;
+  const H = 88;
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d")!;
+
+  ctx.fillStyle = "#f4f2ee";
+  roundRect(ctx, 2, 2, W - 4, H - 4, 10);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(0,0,0,0.18)";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Punch hole, so it reads as a ticket rather than a sticker.
+  ctx.fillStyle = "rgba(0,0,0,0.22)";
+  ctx.beginPath();
+  ctx.arc(W / 2, 15, 5, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "#16181d";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = `700 ${label.length > 2 ? 34 : 42}px 'Helvetica Neue', Arial, sans-serif`;
+  ctx.fillText(label.toUpperCase(), W / 2, H / 2 + 12);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  cache.set(key, texture);
+  return texture;
+}
+
+/** Header above one product's size run: the style name, and who it is for. */
+export function getRailSignTexture(
+  title: string,
+  audience: string | undefined,
+  ink: string,
+  accent: string
+): THREE.Texture {
+  const key = `rail:${title}:${audience ?? ""}:${ink}:${accent}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+
+  const W = 900;
+  const H = 200;
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d")!;
+
+  ctx.fillStyle = "#0b0d12";
+  roundRect(ctx, 0, 0, W, H, 14);
+  ctx.fill();
+  ctx.strokeStyle = withAlpha(ink, 0.16);
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  ctx.textAlign = "center";
+  ctx.fillStyle = ink;
+  const size = title.length > 26 ? 52 : title.length > 18 ? 62 : 74;
+  ctx.font = `700 ${size}px 'Helvetica Neue', Arial, sans-serif`;
+  ctx.fillText(clip(ctx, title.toUpperCase(), W - 70), W / 2, audience ? 96 : 122);
+
+  if (audience) {
+    ctx.fillStyle = accent;
+    ctx.font = "700 34px 'Helvetica Neue', Arial, sans-serif";
+    ctx.fillText(spaced(audience.toUpperCase()), W / 2, 152);
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  cache.set(key, texture);
+  return texture;
+}
+
+function roundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+/** Trim to fit rather than overflow the sign. */
+function clip(ctx: CanvasRenderingContext2D, text: string, maxWidth: number) {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  let out = text;
+  while (out.length > 4 && ctx.measureText(`${out}...`).width > maxWidth) {
+    out = out.slice(0, -1);
+  }
+  return `${out.trimEnd()}...`;
+}
+
 /** Aisle header sign above each gondola. */
 export function getSignTexture(text: string, bg: string, ink: string): THREE.Texture {
   const key = `sign:${text}:${bg}:${ink}`;

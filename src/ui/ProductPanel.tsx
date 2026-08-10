@@ -1,20 +1,37 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import type { Product, StoreTemplate } from "@/types";
+import { useEffect, useMemo, useState } from "react";
+import type { ProductVariant, StoreTemplate } from "@/types";
 import { formatMoney, useShop } from "@/state/useShop";
 import { shelfImageUrl } from "@/three/textures";
 import { queuePick } from "@/three/cartState";
 
+/**
+ * Product details, docked beside the garment rather than thrown over it.
+ *
+ * The camera has already moved to frame the real shirt on the other half of
+ * the screen, so this panel never covers what you came to look at. On a phone
+ * it becomes a bottom sheet and the camera lifts the garment above it.
+ */
 export function ProductPanel({ template }: { template: StoreTemplate }) {
   const product = useShop((s) => s.selected);
   const select = useShop((s) => s.select);
   const add = useShop((s) => s.add);
   const [qty, setQty] = useState(1);
+  const [size, setSize] = useState<ProductVariant | undefined>(undefined);
+
+  const sizes = useMemo(
+    () =>
+      (product?.variants ?? []).filter(
+        (v) => v.title && v.title !== "Default Title"
+      ),
+    [product]
+  );
 
   useEffect(() => {
     setQty(1);
-  }, [product?.id]);
+    setSize(sizes.find((v) => v.available) ?? sizes[0]);
+  }, [product?.id, sizes]);
 
   useEffect(() => {
     if (!product) return;
@@ -27,56 +44,124 @@ export function ProductPanel({ template }: { template: StoreTemplate }) {
 
   if (!product) return null;
 
+  const accent = template.palette.accent;
+  const cool = template.palette.neonB ?? accent;
+  const onOffer = product.compareAtPrice && product.compareAtPrice > product.price;
+
   return (
-    <div className="absolute inset-0 z-40 flex items-end justify-center sm:items-center">
-      <button
-        type="button"
-        aria-label="Close product"
-        onClick={() => select(null)}
-        className="absolute inset-0 cursor-default bg-neutral-900/35 backdrop-blur-[2px]"
-      />
+    <div
+      className="pointer-events-none absolute inset-0 z-40 flex items-end justify-center sm:items-stretch sm:justify-end"
+      role="dialog"
+      aria-label={product.title}
+    >
+      <aside
+        className="pointer-events-auto flex max-h-[62vh] w-full flex-col overflow-hidden rounded-t-3xl border-t sm:m-4 sm:max-h-none sm:w-[min(27rem,42vw)] sm:rounded-2xl sm:border"
+        style={{
+          background: "rgba(9,11,16,0.9)",
+          borderColor: "rgba(255,255,255,0.12)",
+          backdropFilter: "blur(14px)",
+          boxShadow: "0 24px 70px rgba(0,0,0,0.55)",
+        }}
+      >
+        <div className="flex-1 overflow-y-auto">
+          {product.image && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={shelfImageUrl(product.image, 900)}
+              alt={product.title}
+              className="h-44 w-full object-cover sm:h-64"
+            />
+          )}
 
-      <div className="relative m-3 w-full max-w-md overflow-hidden rounded-3xl bg-white shadow-[0_24px_70px_rgba(0,0,0,0.28)] sm:m-0">
-        <div className="flex gap-4 p-4 sm:p-5">
-          <Facing product={product} />
+          <div className="flex flex-col gap-3 p-5">
+            <div className="flex items-center gap-2">
+              <span
+                className="font-mono text-[10px] font-bold uppercase tracking-[0.18em]"
+                style={{ color: cool }}
+              >
+                {product.collection}
+              </span>
+              {product.available === false && (
+                <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-white/35">
+                  Sold out
+                </span>
+              )}
+            </div>
 
-          <div className="min-w-0 flex-1">
-            <p
-              className="text-[10px] font-bold uppercase tracking-[0.14em]"
-              style={{ color: template.palette.accent }}
-            >
-              {product.collection}
-            </p>
-            <h2 className="mt-1 text-[19px] font-semibold leading-tight tracking-tight text-neutral-900">
+            <h2 className="text-[20px] font-semibold leading-tight tracking-tight text-white">
               {product.title}
             </h2>
-            <p className="mt-1.5 text-[17px] font-semibold tabular-nums text-neutral-900">
-              {formatMoney(product.price, product.currency)}
+
+            <p className="flex items-baseline gap-2.5">
+              <span className="text-[19px] font-semibold tabular-nums text-white">
+                {formatMoney(size?.price ?? product.price, product.currency)}
+              </span>
+              {onOffer && (
+                <span className="text-[13px] tabular-nums text-white/35 line-through">
+                  {formatMoney(product.compareAtPrice!, product.currency)}
+                </span>
+              )}
             </p>
-            <p className="mt-2.5 text-[13px] leading-relaxed text-neutral-600">
+
+            {sizes.length > 0 && (
+              <div className="mt-1 flex flex-col gap-2">
+                <span className="font-mono text-[10px] font-bold uppercase tracking-[0.18em] text-white/40">
+                  Size
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {sizes.map((variant) => {
+                    const active = size?.id === variant.id;
+                    return (
+                      <button
+                        key={variant.id}
+                        type="button"
+                        disabled={!variant.available}
+                        onClick={() => setSize(variant)}
+                        className="min-w-11 rounded-lg border px-3 py-2 font-mono text-[12px] font-bold uppercase transition-colors disabled:opacity-30"
+                        style={{
+                          borderColor: active ? accent : "rgba(255,255,255,0.16)",
+                          background: active ? `${accent}30` : "transparent",
+                          color: active ? "#fff" : "rgba(255,255,255,0.66)",
+                        }}
+                      >
+                        {variant.title}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <p className="mt-1 text-[13px] leading-relaxed text-white/55">
               {product.description}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 border-t border-neutral-150 bg-neutral-50 p-4 sm:p-5">
-          <div className="flex items-center rounded-xl border border-neutral-200 bg-white">
-            <Step label="−" onClick={() => setQty((q) => Math.max(1, q - 1))} />
-            <span className="w-8 text-center text-sm font-semibold tabular-nums text-neutral-900">
+        <div
+          className="flex items-center gap-2.5 border-t p-4"
+          style={{ borderColor: "rgba(255,255,255,0.1)" }}
+        >
+          <div
+            className="flex items-center rounded-xl border"
+            style={{ borderColor: "rgba(255,255,255,0.16)" }}
+          >
+            <Step label="Fewer" glyph="−" onClick={() => setQty((q) => Math.max(1, q - 1))} />
+            <span className="w-7 text-center font-mono text-[13px] font-semibold tabular-nums text-white">
               {qty}
             </span>
-            <Step label="+" onClick={() => setQty((q) => Math.min(99, q + 1))} />
+            <Step label="More" glyph="+" onClick={() => setQty((q) => Math.min(20, q + 1))} />
           </div>
 
           <button
             type="button"
             onClick={() => {
-              add(product, qty);
+              add(product, qty, size);
               queuePick(product, qty);
               select(null);
             }}
             className="flex-1 rounded-xl px-4 py-3 text-sm font-semibold text-white transition-transform active:scale-[0.98]"
-            style={{ background: template.palette.accent }}
+            style={{ background: accent }}
           >
             Add to cart
           </button>
@@ -84,57 +169,34 @@ export function ProductPanel({ template }: { template: StoreTemplate }) {
           <button
             type="button"
             onClick={() => select(null)}
-            className="rounded-xl border border-neutral-200 bg-white px-4 py-3 text-sm font-semibold text-neutral-700"
+            className="rounded-xl border px-4 py-3 text-sm font-semibold text-white/70"
+            style={{ borderColor: "rgba(255,255,255,0.16)" }}
           >
             Back
           </button>
         </div>
-      </div>
+      </aside>
     </div>
   );
 }
 
-/** The same facing the shopper just tapped, at readable size. */
-function Facing({ product }: { product: Product }) {
-  if (product.image) {
-    return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img
-        src={shelfImageUrl(product.image, 640)}
-        alt={product.title}
-        className="h-[136px] w-[78px] shrink-0 rounded-lg object-cover"
-      />
-    );
-  }
-  return (
-    <div
-      className="flex h-[136px] w-[78px] shrink-0 flex-col items-center justify-center rounded-lg px-2 text-center"
-      style={{
-        background: product.labelColor ?? "#4a3529",
-        color: product.labelInk ?? "#f6efe6",
-        boxShadow: "inset 0 0 0 1.5px rgba(255,255,255,0.22)",
-      }}
-    >
-      <span className="text-[11px] font-bold uppercase leading-tight tracking-wide">
-        {product.title}
-      </span>
-      {product.labelNote && (
-        <span className="mt-1.5 text-[8px] font-semibold uppercase tracking-[0.12em] opacity-80">
-          {product.labelNote}
-        </span>
-      )}
-    </div>
-  );
-}
-
-function Step({ label, onClick }: { label: string; onClick: () => void }) {
+function Step({
+  label,
+  glyph,
+  onClick,
+}: {
+  label: string;
+  glyph: string;
+  onClick: () => void;
+}) {
   return (
     <button
       type="button"
+      aria-label={label}
       onClick={onClick}
-      className="px-3 py-2.5 text-base font-semibold leading-none text-neutral-600"
+      className="px-3 py-2.5 text-base leading-none text-white/60 hover:text-white"
     >
-      {label}
+      {glyph}
     </button>
   );
 }

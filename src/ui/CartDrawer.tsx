@@ -6,6 +6,7 @@ import {
   cartSubtotal,
   checkoutUrl,
   formatMoney,
+  lineKey,
   useShop,
 } from "@/state/useShop";
 
@@ -74,7 +75,7 @@ export function CartDrawer({
           ) : (
             <ul className="space-y-3.5">
               {cart.map((line) => (
-                <li key={line.product.id} className="flex items-start gap-3">
+                <li key={lineKey(line)} className="flex items-start gap-3">
                   <div
                     className="h-14 w-9 shrink-0 rounded-md"
                     style={{
@@ -90,20 +91,25 @@ export function CartDrawer({
                     <p className="truncate text-[13px] font-semibold text-neutral-900">
                       {line.product.title}
                     </p>
+                    {line.variant?.title && (
+                      <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-neutral-400">
+                        Size {line.variant.title}
+                      </p>
+                    )}
                     <p className="text-[12px] tabular-nums text-neutral-500">
                       {formatMoney(line.product.price, line.product.currency)}
                     </p>
                     <div className="mt-1.5 flex items-center gap-2">
                       <QtyButton
                         label="−"
-                        onClick={() => setQty(line.product.id, line.qty - 1)}
+                        onClick={() => setQty(lineKey(line), line.qty - 1)}
                       />
                       <span className="text-[12px] font-semibold tabular-nums text-neutral-800">
                         {line.qty}
                       </span>
                       <QtyButton
                         label="+"
-                        onClick={() => setQty(line.product.id, line.qty + 1)}
+                        onClick={() => setQty(lineKey(line), line.qty + 1)}
                       />
                     </div>
                   </div>

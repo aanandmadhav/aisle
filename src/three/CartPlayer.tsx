@@ -6,6 +6,7 @@ import * as THREE from "three";
 import type { StoreTemplate } from "@/types";
 import { CART, cartFrameGeometry } from "./geometry";
 import { cartState } from "./cartState";
+import { held, isDriving, view } from "./controls";
 import { useShop } from "@/state/useShop";
 import type { LookRef } from "./input";
 
@@ -14,8 +15,8 @@ const ACCEL = 4.4;
 const BRAKE = 7;
 const MAX_TURN = 2.9;
 
-/** Camera sits behind and above the handle. */
-export const CAM_BACK = 2.8;
+/** Default follow distance. Scroll adjusts it at runtime via controls.view. */
+export const CAM_BACK = 2.9;
 /** High enough to see into the basket, which is the point of the whole rig. */
 export const CAM_UP = 1.98;
 /** Position spring. The heading spring is slower on purpose, so turns swing. */
@@ -25,6 +26,21 @@ const CAM_YAW_LAMBDA = 3.4;
 const forward = new THREE.Vector3();
 const desired = new THREE.Vector3();
 const lookAt = new THREE.Vector3();
+const outward = new THREE.Vector3();
+const viewDir = new THREE.Vector3();
+const sideways = new THREE.Vector3();
+const UP = new THREE.Vector3(0, 1, 0);
+
+/** How far out from the rail the camera sits when framing a garment. */
+const FOCUS_DISTANCE = 1.95;
+/**
+ * Where the garment should sit in frame, in normalised device coordinates, so
+ * the details panel has room. Landscape parks it left of centre, portrait
+ * parks it high. Converted to a world offset from the live field of view, so
+ * it lands in the same spot on any viewport instead of drifting off the edge.
+ */
+const FOCUS_NDC_X = -0.4;
+const FOCUS_NDC_Y = 0.34;
 
 function wrapAngle(a: number) {
   return Math.atan2(Math.sin(a), Math.cos(a));
@@ -46,7 +62,6 @@ function approach(current: number, target: number, maxDelta: number) {
 export function CartPlayer({
   look,
   moveTarget,
-  keys,
   clamp,
   spawn,
   heading,
@@ -54,7 +69,6 @@ export function CartPlayer({
 }: {
   look: RefObject<LookRef>;
   moveTarget: RefObject<THREE.Vector3 | null>;
-  keys: RefObject<Set<string>>;
   clamp: (v: THREE.Vector3) => THREE.Vector3;
   spawn: THREE.Vector3;
   heading: number;
@@ -72,9 +86,10 @@ export function CartPlayer({
   const spin = useRef(0);
   const wobble = useRef(0);
 
-  const mode = useShop((s) => s.mode);
   const selected = useShop((s) => s.selected);
+  const focusPose = useShop((s) => s.focusPose);
   const cartOpen = useShop((s) => s.cartOpen);
+  const size = useThree((s) => s.size);
   const markMoved = useShop((s) => s.markMoved);
 
   const frameGeo = useMemo(() => cartFrameGeometry(), []);
@@ -109,14 +124,14 @@ export function CartPlayer({
     let targetSpeed = 0;
     let targetTurn = 0;
 
-    if (!frozen && mode === "free") {
+    if (!frozen && isDriving()) {
       moveTarget.current = null;
-      const held = keys.current;
       const throttle = (held.has("w") ? 1 : 0) - (held.has("s") ? 1 : 0);
       const steer = (held.has("a") ? 1 : 0) - (held.has("d") ? 1 : 0);
       targetSpeed = throttle * MAX_SPEED * (held.has("shift") ? 1.45 : 1);
+      // Reversing inverts the steering, the way a real trolley behaves.
       targetTurn = steer * MAX_TURN * (throttle < 0 ? -1 : 1);
-      if (throttle !== 0 || steer !== 0) markMoved();
+      markMoved();
     } else if (!frozen && moveTarget.current) {
       const target = moveTarget.current;
       const dx = target.x - pos.current.x;
@@ -185,6 +200,40 @@ export function CartPlayer({
     });
 
     // ---- camera ----
+    if (focusPose) {
+      // Dolly in on the garment instead of throwing a modal over the store.
+      outward.set(Math.sin(focusPose.rotationY), 0, Math.cos(focusPose.rotationY));
+      lookAt.set(...focusPose.position);
+      desired.copy(lookAt).addScaledVector(outward, FOCUS_DISTANCE);
+      desired.y = lookAt.y + 0.1;
+      camera.position.lerp(desired, 1 - Math.exp(-7 * delta));
+
+      viewDir.copy(lookAt).sub(camera.position).normalize();
+      const perspective = camera as THREE.PerspectiveCamera;
+      const halfHeight =
+        FOCUS_DISTANCE * Math.tan(THREE.MathUtils.degToRad(perspective.fov) / 2);
+      const portrait = size.height > size.width;
+      if (portrait) {
+        lookAt.y -= FOCUS_NDC_Y * halfHeight;
+      } else {
+        sideways.copy(viewDir).cross(UP).normalize();
+        // Moving the look target right puts the subject left of centre.
+        lookAt.addScaledVector(
+          sideways,
+          -FOCUS_NDC_X * halfHeight * (size.width / size.height)
+        );
+      }
+      camera.lookAt(lookAt);
+
+      const focusCam = camera as THREE.PerspectiveCamera;
+      const base = focusCam.userData.baseFov ?? focusCam.fov;
+      if (Math.abs(focusCam.fov - base) > 0.02) {
+        focusCam.fov += (base - focusCam.fov) * Math.min(1, delta * 5);
+        focusCam.updateProjectionMatrix();
+      }
+      return;
+    }
+
     // Drag offsets the orbit; it unwinds once you are moving again.
     if (Math.abs(speed.current) > 0.3) {
       look.current.yaw *= Math.max(0, 1 - delta * 1.6);
@@ -195,23 +244,25 @@ export function CartPlayer({
       camYaw.current + wrapAngle(wantYaw - camYaw.current) * t
     );
 
-    const pitch = THREE.MathUtils.clamp(look.current.pitch, -0.45, 0.55);
+    const back = view.zoom;
     desired.set(
-      pos.current.x + Math.sin(camYaw.current) * CAM_BACK,
+      pos.current.x + Math.sin(camYaw.current) * back,
       0,
-      pos.current.z + Math.cos(camYaw.current) * CAM_BACK
+      pos.current.z + Math.cos(camYaw.current) * back
     );
     // The camera trails far enough behind to end up inside a wall or a rail
     // when the cart is near one. Same clamp as the cart, so it slides along
     // the obstruction instead of clipping through it.
     clamp(desired);
-    desired.y = CAM_UP + pitch * 1.6;
+    // Height rises a little as you pull back, so a wide view looks down the
+    // aisle rather than along the floor.
+    desired.y = CAM_UP + (back - CAM_BACK) * 0.22;
     camera.position.lerp(desired, 1 - Math.exp(-CAM_POS_LAMBDA * delta));
 
     const lead = 1.3 * (speed.current / MAX_SPEED);
     lookAt.set(
       pos.current.x + forward.x * lead,
-      0.92 + pitch * 0.9,
+      0.92,
       pos.current.z + forward.z * lead
     );
     camera.lookAt(lookAt);

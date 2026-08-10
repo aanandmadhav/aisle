@@ -3,12 +3,43 @@ import type {
   Collection,
   FixtureKind,
   GondolaSpec,
+  Product,
+  RailSegment,
   Slot,
   StoreTemplate,
 } from "@/types";
 import { FORM_DIMS } from "./forms";
 
 export const BOARD_THICKNESS = 0.035;
+/** Clear space between one product's size run and the next. */
+export const SEGMENT_GAP = 0.44;
+/** Margin at each end of a rail so the runs are not jammed against the posts. */
+export const RAIL_MARGIN = 0.5;
+
+/** Sizes a product occupies on the rail. Single-variant goods take one slot. */
+export function sizeRun(product: Product) {
+  const variants = (product.variants ?? []).filter(
+    (v) => v.title && v.title !== "Default Title"
+  );
+  return variants.length > 0 ? variants : [undefined];
+}
+
+/** Rail length needed to merchandise a collection one style at a time. */
+export function railRunLength(template: StoreTemplate, collection: Collection) {
+  const rail = template.rail!;
+  const garments = collection.products.reduce((n, p) => n + sizeRun(p).length, 0);
+  const gaps = Math.max(0, collection.products.length - 1) * SEGMENT_GAP;
+  return garments * rail.garmentPitch + gaps + RAIL_MARGIN * 2;
+}
+
+/** "Unisex", "Women's" and so on, when the product name declares it. */
+export function audienceOf(product: Product): string | undefined {
+  const t = product.title.toLowerCase();
+  if (t.includes("unisex")) return "Unisex";
+  if (t.includes("women")) return "Women";
+  if (t.includes("men")) return "Men";
+  return undefined;
+}
 export const CEILING_HEIGHT = 3.4;
 export const EYE_HEIGHT = 1.62;
 /** Radius of the shopper, for collision. */
@@ -47,9 +78,21 @@ export function buildGondolas(
   const spacing = Math.max(template.aisle.spacing, rail?.spacing ?? 0);
   const n = Math.max(collections.length, 1);
 
+  // Every rail run gets the same length, taken from the collection that needs
+  // the most, so the room stays rectangular while each run is sized to fit its
+  // styles rather than padded out with repeats.
+  const railLength = rail
+    ? Math.max(
+        ...collections
+          .filter((c) => fixtureFor(template, c) === "rail")
+          .map((c) => railRunLength(template, c)),
+        4
+      )
+    : 0;
+
   return collections.map((collection, index) => {
     const kind = fixtureFor(template, collection);
-    const full = kind === "rail" && rail ? rail.length : template.aisle.length;
+    const full = kind === "rail" && rail ? railLength : template.aisle.length;
     // A two-product display on a ten-metre run looks abandoned. Short
     // collections get a short fixture.
     const needed =
@@ -79,20 +122,23 @@ export function gondolaHeight(template: StoreTemplate): number {
  * Products cycle across the slots of their own gondola, which is exactly
  * how a real shelf looks when a category has fewer SKUs than facings.
  */
-export function buildSlots(
+export function buildMerchandising(
   template: StoreTemplate,
   gondolas: GondolaSpec[]
-): Slot[] {
+): { slots: Slot[]; segments: RailSegment[] } {
   const { levels, slotsPerLevel, levelHeight, baseHeight, facings } =
     template.aisle;
   const slots: Slot[] = [];
+  const segments: RailSegment[] = [];
 
   for (const g of gondolas) {
     const products = g.collection.products;
     if (products.length === 0) continue;
 
     if (g.kind === "rail" && template.rail) {
-      slots.push(...buildRailSlots(template, g));
+      const built = buildRail(template, g);
+      slots.push(...built.slots);
+      segments.push(...built.segments);
       continue;
     }
 
@@ -135,58 +181,83 @@ export function buildSlots(
       }
     }
   }
-  return slots;
+  return { slots, segments };
 }
 
 /**
- * Garments hanging from a double-sided rail, with folded stacks on the plinth
- * beneath. Products cycle along the rail the way a real size run does.
+ * Garments hanging from a double-sided rail.
+ *
+ * Each product gets one contiguous stretch: its name on a sign above, then one
+ * garment per size beneath it, then a gap before the next style. That is how a
+ * shop is actually merchandised, and it is the only way a size run is
+ * browsable rather than a wall of identical shirts.
  */
-function buildRailSlots(template: StoreTemplate, g: GondolaSpec): Slot[] {
+function buildRail(
+  template: StoreTemplate,
+  g: GondolaSpec
+): { slots: Slot[]; segments: RailSegment[] } {
   const rail = template.rail!;
   const slots: Slot[] = [];
-  const runLength = g.zEnd - g.zStart;
-  const perSide = Math.max(1, Math.floor((runLength - 0.5) / rail.garmentPitch));
+  const segments: RailSegment[] = [];
   const products = g.collection.products;
+
+  const runLength = g.zEnd - g.zStart;
+  const content = railRunLength(template, g.collection) - RAIL_MARGIN * 2;
+  // Centre the styles on the run, whatever slack the shared length leaves.
+  const start = g.zStart + (runLength - content) / 2;
 
   const hangingY = rail.barHeight - 0.37;
   const foldedDims = FORM_DIMS.folded;
   const foldedY = rail.plinthHeight + BOARD_THICKNESS / 2 + foldedDims.h / 2;
-  const foldedPitch = foldedDims.w + 0.09;
-  const perSideFolded = Math.max(1, Math.floor((runLength - 0.7) / foldedPitch));
 
   for (const side of [1, -1] as const) {
     const rotationY = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+    const faceX = g.x + side * (g.depth / 2 - 0.07);
+    let cursor = start;
 
-    for (let j = 0; j < perSide; j++) {
-      const product = products[j % products.length];
-      const z = g.zStart + 0.25 + (j + 0.5) * rail.garmentPitch;
-      slots.push({
-        position: [g.x + side * (g.depth / 2 - 0.07), hangingY, z],
-        rotationY,
-        product,
-        form: "hanging",
+    products.forEach((product, pi) => {
+      const sizes = sizeRun(product);
+      const width = sizes.length * rail.garmentPitch;
+
+      sizes.forEach((variant, si) => {
+        slots.push({
+          position: [faceX, hangingY, cursor + (si + 0.5) * rail.garmentPitch],
+          rotationY,
+          product,
+          form: "hanging",
+          variant,
+        });
       });
-    }
 
-    for (let j = 0; j < perSideFolded; j++) {
-      // Offset the stacks so they do not line up with the garment above.
-      const product = products[(j + 1) % products.length];
-      const z = g.zStart + 0.35 + (j + 0.5) * foldedPitch;
+      segments.push({
+        id: `${g.index}-${side}-${product.id}`,
+        product,
+        side,
+        x: g.x + side * (g.depth / 2 + 0.015),
+        zStart: cursor,
+        zEnd: cursor + width,
+        rotationY,
+        audience: audienceOf(product),
+      });
+
+      // One folded stack on the plinth under each style, so the table below
+      // mirrors the rail above instead of being a random assortment.
       slots.push({
         position: [
           g.x + side * (rail.plinthDepth / 2 + 0.02),
           foldedY,
-          z,
+          cursor + width / 2,
         ],
         rotationY,
         product,
         form: "folded",
       });
-    }
+
+      cursor += width + (pi < products.length - 1 ? SEGMENT_GAP : 0);
+    });
   }
 
-  return slots;
+  return { slots, segments };
 }
 
 export function buildRoomBounds(

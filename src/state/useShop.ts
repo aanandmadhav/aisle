@@ -1,69 +1,78 @@
 "use client";
 
 import { create } from "zustand";
-import type { CartLine, Product } from "@/types";
+import type { CartLine, Product, ProductVariant } from "@/types";
 
-export type MoveMode = "point" | "free";
+/** Where the focused garment hangs, so the camera can frame the real thing. */
+export interface FocusPose {
+  position: [number, number, number];
+  rotationY: number;
+  /** Index into the hanging batch, so the rail can hide the original. */
+  index: number;
+}
 
 interface ShopState {
   cart: CartLine[];
   selected: Product | null;
+  focusPose: FocusPose | null;
   hovered: Product | null;
   cartOpen: boolean;
-  mode: MoveMode;
   /** Set once the shopper has moved, so we can hide the onboarding hint. */
   hasMoved: boolean;
 
-  add: (product: Product, qty?: number) => void;
-  setQty: (productId: string, qty: number) => void;
-  remove: (productId: string) => void;
+  add: (product: Product, qty?: number, variant?: ProductVariant) => void;
+  setQty: (key: string, qty: number) => void;
+  remove: (key: string) => void;
   clear: () => void;
 
-  select: (product: Product | null) => void;
+  select: (product: Product | null, pose?: FocusPose | null) => void;
   hover: (product: Product | null) => void;
   setCartOpen: (open: boolean) => void;
-  setMode: (mode: MoveMode) => void;
   markMoved: () => void;
 }
 
 export const useShop = create<ShopState>((set) => ({
   cart: [],
   selected: null,
+  focusPose: null,
   hovered: null,
   cartOpen: false,
-  mode: "point",
   hasMoved: false,
 
-  add: (product, qty = 1) =>
+  add: (product, qty = 1, variant) =>
     set((s) => {
-      const existing = s.cart.find((l) => l.product.id === product.id);
+      // Two sizes of the same shirt are two lines, not one.
+      const key = lineKey({ product, qty, variant });
+      const existing = s.cart.find((l) => lineKey(l) === key);
       const cart = existing
-        ? s.cart.map((l) =>
-            l.product.id === product.id ? { ...l, qty: l.qty + qty } : l
-          )
-        : [...s.cart, { product, qty }];
+        ? s.cart.map((l) => (lineKey(l) === key ? { ...l, qty: l.qty + qty } : l))
+        : [...s.cart, { product, qty, variant }];
       return { cart };
     }),
 
-  setQty: (productId, qty) =>
+  setQty: (key, qty) =>
     set((s) => ({
       cart:
         qty <= 0
-          ? s.cart.filter((l) => l.product.id !== productId)
-          : s.cart.map((l) => (l.product.id === productId ? { ...l, qty } : l)),
+          ? s.cart.filter((l) => lineKey(l) !== key)
+          : s.cart.map((l) => (lineKey(l) === key ? { ...l, qty } : l)),
     })),
 
-  remove: (productId) =>
-    set((s) => ({ cart: s.cart.filter((l) => l.product.id !== productId) })),
+  remove: (key) => set((s) => ({ cart: s.cart.filter((l) => lineKey(l) !== key) })),
 
   clear: () => set({ cart: [] }),
 
-  select: (product) => set({ selected: product }),
+  select: (product, pose = null) =>
+    set({ selected: product, focusPose: product ? pose : null }),
   hover: (product) => set({ hovered: product }),
   setCartOpen: (cartOpen) => set({ cartOpen }),
-  setMode: (mode) => set({ mode }),
   markMoved: () => set({ hasMoved: true }),
 }));
+
+/** Stable identity for a cart line: a product in one particular size. */
+export function lineKey(line: CartLine): string {
+  return `${line.product.id}::${line.variant?.id ?? line.product.variantId}`;
+}
 
 export function cartCount(cart: CartLine[]): number {
   return cart.reduce((n, l) => n + l.qty, 0);
@@ -82,7 +91,7 @@ export function cartSubtotal(cart: CartLine[]): number {
  */
 export function checkoutUrl(domain: string, cart: CartLine[]): string {
   const pairs = cart
-    .map((l) => `${numericVariantId(l.product.variantId)}:${l.qty}`)
+    .map((l) => `${numericVariantId(l.variant?.id ?? l.product.variantId)}:${l.qty}`)
     .join(",");
   return `https://${domain}/cart/${pairs}`;
 }

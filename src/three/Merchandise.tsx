@@ -84,6 +84,8 @@ function Garments({ slots }: { slots: Slot[] }) {
   const hovered = useRef(-1);
   const select = useShop((s) => s.select);
   const hover = useShop((s) => s.hover);
+  const focusPose = useShop((s) => s.focusPose);
+  const focusIndex = focusPose?.index ?? -1;
 
   const geo = useMemo(() => teeGeometry(), []);
   const hangerGeo = useMemo(() => hangerGeometry(), []);
@@ -94,7 +96,9 @@ function Garments({ slots }: { slots: Slot[] }) {
     const nudge = wobble(index) * 0.05;
     dummy.position.set(...slot.position);
     dummy.rotation.set(0, slot.rotationY + nudge, wobble(index + 7) * 0.035);
-    dummy.scale.set(1, 1, 1);
+    // The focused garment is drawn separately, lifted off the rail, so the
+    // original has to get out of the way rather than z-fight with it.
+    dummy.scale.setScalar(index === focusIndexRef.current ? 0 : 1);
     if (lift !== 0) {
       dummy.translateZ(lift);
       dummy.position.y += lift * 0.35;
@@ -103,6 +107,19 @@ function Garments({ slots }: { slots: Slot[] }) {
     tees.current?.setMatrixAt(index, dummy.matrix);
     hangers.current?.setMatrixAt(index, dummy.matrix);
   };
+
+  // Kept in a ref so `write` never goes stale inside the layout effect.
+  const focusIndexRef = useRef(focusIndex);
+  useLayoutEffect(() => {
+    const previous = focusIndexRef.current;
+    focusIndexRef.current = focusIndex;
+    if (previous === focusIndex) return;
+    if (previous >= 0) write(previous, 0);
+    if (focusIndex >= 0) write(focusIndex, 0);
+    if (tees.current) tees.current.instanceMatrix.needsUpdate = true;
+    if (hangers.current) hangers.current.instanceMatrix.needsUpdate = true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusIndex]);
 
   useLayoutEffect(() => {
     const tee = tees.current;
@@ -181,7 +198,11 @@ function Garments({ slots }: { slots: Slot[] }) {
           const slot = slots[e.instanceId];
           if (!slot) return;
           lastPick.copy(e.point);
-          select(slot.product);
+          select(slot.product, {
+            position: slot.position,
+            rotationY: slot.rotationY,
+            index: e.instanceId,
+          });
         }}
       >
         <meshStandardMaterial roughness={0.86} metalness={0.02} />

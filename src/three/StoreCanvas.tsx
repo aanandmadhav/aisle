@@ -10,7 +10,7 @@ import { getTemplate } from "@/templates";
 import {
   buildGondolas,
   buildRoomBounds,
-  buildSlots,
+  buildMerchandising,
   CEILING_HEIGHT,
   makeClamp,
   spawnPose,
@@ -19,14 +19,17 @@ import { Room } from "./Room";
 import { Gondola } from "./Gondola";
 import { Rail } from "./Rail";
 import { Merchandise } from "./Merchandise";
+import { RailSigns, SizeTags } from "./RailSigns";
 import { CAM_BACK, CAM_UP, CartPlayer } from "./CartPlayer";
 import { CartLoad } from "./CartLoad";
+import { FocusGarment } from "./FocusGarment";
 import { beginPointer, movePointer, pointer, wasTap, type LookRef } from "./input";
+import { held, nudgeZoom, releaseAll } from "./controls";
 import { useShop } from "@/state/useShop";
 
-const PITCH_LIMIT = 1.05;
 const DRAG_SENSITIVITY = 0.0042;
-const LOCK_SENSITIVITY = 0.0021;
+/** Metres of follow distance per wheel notch. */
+const ZOOM_PER_NOTCH = 0.0022;
 
 export function StoreCanvas({ store }: { store: StoreData }) {
   const template = useMemo(() => getTemplate(store.templateId), [store.templateId]);
@@ -34,7 +37,10 @@ export function StoreCanvas({ store }: { store: StoreData }) {
     () => buildGondolas(template, store.collections),
     [template, store.collections]
   );
-  const slots = useMemo(() => buildSlots(template, gondolas), [template, gondolas]);
+  const { slots, segments } = useMemo(
+    () => buildMerchandising(template, gondolas),
+    [template, gondolas]
+  );
   const room = useMemo(() => buildRoomBounds(template, gondolas), [template, gondolas]);
   const clamp = useMemo(() => makeClamp(gondolas, room), [gondolas, room]);
   const portrait =
@@ -55,37 +61,28 @@ export function StoreCanvas({ store }: { store: StoreData }) {
     [pose]
   );
 
-  const look = useRef<LookRef>({ yaw: 0, pitch: pose.pitch });
+  const look = useRef<LookRef>({ yaw: 0, pitch: 0 });
   const moveTarget = useRef<THREE.Vector3 | null>(null);
-  const keys = useRef<Set<string>>(new Set());
   const isDown = useRef(false);
   const last = useRef({ x: 0, y: 0 });
-  const locked = useRef(false);
   const wrapRef = useRef<HTMLDivElement>(null);
 
-  const mode = useShop((s) => s.mode);
-  const setMode = useShop((s) => s.setMode);
   const markMoved = useShop((s) => s.markMoved);
-  const selected = useShop((s) => s.selected);
-  const cartOpen = useShop((s) => s.cartOpen);
 
-  const applyLook = useCallback((dx: number, dy: number, sensitivity: number) => {
-    look.current.yaw -= dx * sensitivity;
-    look.current.pitch = THREE.MathUtils.clamp(
-      look.current.pitch - dy * sensitivity,
-      -PITCH_LIMIT,
-      PITCH_LIMIT
-    );
+  // Horizontal only. A free vertical angle made it impossible to get back to a
+  // sensible eye level, and there is nothing above the rails worth looking at.
+  const applyLook = useCallback((dx: number) => {
+    look.current.yaw -= dx * DRAG_SENSITIVITY;
   }, []);
 
   // Keyboard for free mode.
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
-      keys.current.add(e.key.toLowerCase());
+      held.add(e.key.toLowerCase());
       if (e.key === " " && document.activeElement === document.body) e.preventDefault();
     };
-    const up = (e: KeyboardEvent) => keys.current.delete(e.key.toLowerCase());
-    const blur = () => keys.current.clear();
+    const up = (e: KeyboardEvent) => held.delete(e.key.toLowerCase());
+    const blur = () => releaseAll();
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
     window.addEventListener("blur", blur);
@@ -93,42 +90,13 @@ export function StoreCanvas({ store }: { store: StoreData }) {
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
       window.removeEventListener("blur", blur);
+      releaseAll();
     };
   }, []);
 
-  // Pointer lock follows the mode toggle. If the browser refuses, free mode
-  // still works with drag-to-look, so nothing breaks.
-  useEffect(() => {
-    const canvas = wrapRef.current?.querySelector("canvas");
-    if (mode === "free" && !selected && !cartOpen) {
-      canvas?.requestPointerLock?.();
-    } else if (document.pointerLockElement) {
-      document.exitPointerLock();
-    }
-  }, [mode, selected, cartOpen]);
-
-  useEffect(() => {
-    const onLockChange = () => {
-      locked.current = Boolean(document.pointerLockElement);
-      if (!locked.current && useShop.getState().mode === "free") {
-        useShop.getState().setMode("point");
-      }
-    };
-    const onLockedMove = (e: MouseEvent) => {
-      if (!locked.current) return;
-      applyLook(e.movementX, e.movementY, LOCK_SENSITIVITY);
-    };
-    document.addEventListener("pointerlockchange", onLockChange);
-    document.addEventListener("mousemove", onLockedMove);
-    return () => {
-      document.removeEventListener("pointerlockchange", onLockChange);
-      document.removeEventListener("mousemove", onLockedMove);
-    };
-  }, [applyLook, setMode]);
-
   const onFloorPointerUp = useCallback(
     (point: [number, number, number]) => {
-      if (!wasTap() || useShop.getState().mode !== "point") return;
+      if (!wasTap()) return;
       const target = new THREE.Vector3(point[0], 0, point[2]);
       clamp(target);
       moveTarget.current = target;
@@ -148,12 +116,8 @@ export function StoreCanvas({ store }: { store: StoreData }) {
       }}
       onPointerMove={(e) => {
         movePointer(e.nativeEvent, isDown.current);
-        if (!isDown.current || locked.current) return;
-        applyLook(
-          e.clientX - last.current.x,
-          e.clientY - last.current.y,
-          DRAG_SENSITIVITY
-        );
+        if (!isDown.current) return;
+        applyLook(e.clientX - last.current.x);
         last.current = { x: e.clientX, y: e.clientY };
       }}
       onPointerUp={() => {
@@ -162,6 +126,7 @@ export function StoreCanvas({ store }: { store: StoreData }) {
       onPointerLeave={() => {
         isDown.current = false;
       }}
+      onWheel={(e) => nudgeZoom(e.deltaY * ZOOM_PER_NOTCH)}
     >
       <Canvas
         dpr={[1, 1.75]}
@@ -201,6 +166,8 @@ export function StoreCanvas({ store }: { store: StoreData }) {
         )}
 
         <Merchandise slots={slots} template={template} />
+        <RailSigns segments={segments} template={template} />
+        <SizeTags slots={slots} />
 
         {/* A reflective floor already grounds everything; doubling up muddies it. */}
         {!template.reflectiveFloor && (
@@ -215,13 +182,13 @@ export function StoreCanvas({ store }: { store: StoreData }) {
         )}
 
         <CartLoad />
+        <FocusGarment />
         <AdaptiveFov />
         <SceneProbe />
         <MoveMarker moveTarget={moveTarget} color={template.palette.accent} />
         <CartPlayer
           look={look}
           moveTarget={moveTarget}
-          keys={keys}
           clamp={clamp}
           spawn={pose.position}
           heading={pose.yaw}

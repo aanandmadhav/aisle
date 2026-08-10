@@ -156,15 +156,36 @@ export interface GondolaSpec {
   kind: FixtureKind;
 }
 
-/** One resolved product position on a shelf. */
+/** One resolved product position on a fixture. */
 export interface Slot {
   position: [number, number, number];
   rotationY: number;
   product: Product;
   form: ProductForm;
+  /** The size hanging in this position, when the fixture is a size run. */
+  variant?: ProductVariant;
+}
+
+/**
+ * A contiguous stretch of rail carrying one product's size run, with its own
+ * header sign. This is how a real shop merchandises: one style, sized left to
+ * right, named above.
+ */
+export interface RailSegment {
+  id: string;
+  product: Product;
+  side: 1 | -1;
+  x: number;
+  zStart: number;
+  zEnd: number;
+  rotationY: number;
+  /** Men's, Women's or Unisex, when the product name says so. */
+  audience?: string;
 }
 
 export interface CartLine {
   product: Product;
   qty: number;
+  /** The size actually chosen. Drives which variant reaches Shopify. */
+  variant?: ProductVariant;
 }
