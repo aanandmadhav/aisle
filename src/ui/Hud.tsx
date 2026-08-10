@@ -115,10 +115,10 @@ export function Hud({
         !hasMoved && (
           <div className="pointer-events-none absolute inset-x-0 bottom-44 z-20 flex justify-center px-4 sm:bottom-32">
             <p className="max-w-md rounded-2xl bg-neutral-950/78 px-4 py-2.5 text-center text-[12px] font-medium leading-relaxed text-white/80 backdrop-blur-sm">
-              <span className="font-mono">WASD</span> or the arrows to drive,
-              drag to swing the camera, scroll or pinch to zoom. Tap the floor
-              to go there, tap a garment to see it. When you are done, take the
-              trolley to the counter by the entrance.
+              <span className="font-mono">WASD</span> or the arrow keys to
+              drive. Drag anywhere to look around, scroll or pinch to zoom. Tap
+              the floor to go there, tap a garment to see it. When you are done,
+              take the trolley to the counter by the entrance.
             </p>
           </div>
         )

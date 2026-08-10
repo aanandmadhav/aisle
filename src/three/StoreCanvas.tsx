@@ -25,7 +25,7 @@ import { CAM_BACK, CAM_UP, CartPlayer } from "./CartPlayer";
 import { CartLoad } from "./CartLoad";
 import { FocusGarment } from "./FocusGarment";
 import { beginPointer, movePointer, pointer, wasTap } from "./input";
-import { held, nudgeZoom, orbit, releaseAll, view } from "./controls";
+import { held, normaliseKey, nudgeZoom, orbit, releaseAll, view } from "./controls";
 import { useShop } from "@/state/useShop";
 
 const DRAG_SENSITIVITY = 0.0045;
@@ -79,10 +79,12 @@ export function StoreCanvas({ store }: { store: StoreData }) {
   // Keyboard for free mode.
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
-      held.add(e.key.toLowerCase());
+      held.add(normaliseKey(e.key));
+      // Arrows would otherwise scroll the page under the store.
+      if (e.key.startsWith("Arrow")) e.preventDefault();
       if (e.key === " " && document.activeElement === document.body) e.preventDefault();
     };
-    const up = (e: KeyboardEvent) => held.delete(e.key.toLowerCase());
+    const up = (e: KeyboardEvent) => held.delete(normaliseKey(e.key));
     const blur = () => releaseAll();
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);

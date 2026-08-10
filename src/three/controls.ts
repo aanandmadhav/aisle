@@ -34,12 +34,31 @@ export const MIN_PITCH = 0.02;
 /** Steep enough for a near-overhead view of the aisle, short of top-down. */
 export const MAX_PITCH = 0.72;
 
+/**
+ * Arrow keys drive too.
+ *
+ * WASD is muscle memory for anyone who plays games and completely opaque to
+ * everyone else, and the first thing a non-gamer reaches for is the arrows.
+ * Normalising here means the rest of the code only ever sees WASD.
+ */
+const ALIASES: Record<string, string> = {
+  arrowup: "w",
+  arrowleft: "a",
+  arrowdown: "s",
+  arrowright: "d",
+};
+
+export function normaliseKey(key: string): string {
+  const lower = key.toLowerCase();
+  return ALIASES[lower] ?? lower;
+}
+
 export function press(key: string) {
-  held.add(key);
+  held.add(normaliseKey(key));
 }
 
 export function release(key: string) {
-  held.delete(key);
+  held.delete(normaliseKey(key));
 }
 
 export function releaseAll() {

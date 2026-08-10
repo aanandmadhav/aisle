@@ -9,6 +9,10 @@ import { MAX_ZOOM, MIN_ZOOM, nudgeZoom, press, release, view } from "@/three/con
  * On-screen driving. Directions are camera-relative, matching WASD: up drives
  * away from the camera, right drives to its right.
  *
+ * The pads carry the letters rather than arrows. Anyone who plays games
+ * already reads the cross as WASD; everybody else has to be told, and an arrow
+ * never tells them which key on the keyboard does the same job.
+ *
  * These write into the same key set the physical keyboard uses, so there is
  * one code path for both and a phone is never a second-class citizen.
  */
@@ -16,13 +20,32 @@ export function DriveControls({ template }: { template: StoreTemplate }) {
   const accent = template.palette.accent;
 
   return (
-    <div className="pointer-events-auto grid grid-cols-3 grid-rows-2 gap-1.5">
-      <div />
-      <Pad label="Forward" glyph="▲" driveKey="w" accent={accent} />
-      <div />
-      <Pad label="Left" glyph="◀" driveKey="a" accent={accent} />
-      <Pad label="Back" glyph="▼" driveKey="s" accent={accent} />
-      <Pad label="Right" glyph="▶" driveKey="d" accent={accent} />
+    <div className="flex flex-col items-end gap-2">
+      {/*
+        Looking around is the half of the controls with no button to press, so
+        it is the half that has to be written down.
+      */}
+      <p
+        className="pointer-events-none max-w-[15.5rem] rounded-xl px-3 py-2 text-right text-[11.5px] leading-snug text-white/55"
+        style={{
+          background: "rgba(10,12,17,0.62)",
+          backdropFilter: "blur(6px)",
+        }}
+      >
+        <span className="font-medium text-white/85">
+          Drag anywhere to look around.
+        </span>{" "}
+        Scroll or pinch to zoom.
+      </p>
+
+      <div className="pointer-events-auto grid grid-cols-3 grid-rows-2 gap-1.5">
+        <div />
+        <Pad label="Drive forward" glyph="W" driveKey="w" accent={accent} />
+        <div />
+        <Pad label="Drive left" glyph="A" driveKey="a" accent={accent} />
+        <Pad label="Drive back" glyph="S" driveKey="s" accent={accent} />
+        <Pad label="Drive right" glyph="D" driveKey="d" accent={accent} />
+      </div>
     </div>
   );
 }
@@ -62,7 +85,7 @@ function Pad({
     <button
       type="button"
       aria-label={label}
-      className="flex h-12 w-12 items-center justify-center rounded-xl border text-[13px] leading-none transition-colors select-none"
+      className="flex h-12 w-12 items-center justify-center rounded-xl border font-mono text-[14px] font-bold leading-none transition-colors select-none"
       style={{
         borderColor: down ? accent : "rgba(255,255,255,0.16)",
         background: down ? `${accent}33` : "rgba(10,12,17,0.62)",
