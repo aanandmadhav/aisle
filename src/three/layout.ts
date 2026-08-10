@@ -277,16 +277,27 @@ export function buildRoomBounds(
 }
 
 /**
- * Push a point out of any gondola footprint and keep it inside the room.
- * Used by both movement modes so you can never walk through a shelf.
+ * Push a point out of any fixture footprint and keep it inside the room.
+ * Used by both movement modes so you can never walk through the furniture.
  */
 export function makeClamp(gondolas: GondolaSpec[], room: RoomBounds) {
-  const boxes = gondolas.map((g) => ({
-    minX: g.x - g.depth / 2 - BODY_RADIUS,
-    maxX: g.x + g.depth / 2 + BODY_RADIUS,
-    minZ: g.zStart - BODY_RADIUS,
-    maxZ: g.zEnd + BODY_RADIUS,
-  }));
+  const till = counterPose(room).position;
+  const boxes = [
+    ...gondolas.map((g) => ({
+      minX: g.x - g.depth / 2 - BODY_RADIUS,
+      maxX: g.x + g.depth / 2 + BODY_RADIUS,
+      minZ: g.zStart - BODY_RADIUS,
+      maxZ: g.zEnd + BODY_RADIUS,
+    })),
+    // The counter is furniture too. Without this the trolley parks inside the
+    // till, which is wrong at the one moment the shopper is looking hardest.
+    {
+      minX: till.x - COUNTER.width / 2 - BODY_RADIUS,
+      maxX: till.x + COUNTER.width / 2 + BODY_RADIUS,
+      minZ: till.z - COUNTER.depth / 2 - BODY_RADIUS,
+      maxZ: till.z + COUNTER.depth / 2 + BODY_RADIUS,
+    },
+  ];
 
   const inset = 0.7;
   return function clamp(v: THREE.Vector3): THREE.Vector3 {

@@ -12,6 +12,12 @@ export const branding: Record<string, StoreBranding> = {
   "player-one": {
     // Finished sticker artwork, so it is hung exactly as supplied. No tint.
     logo: "/brand/player-one/logo.png",
-    wallArt: [],
+    // Hung in order: left wall, right wall, then the wall you face on the way
+    // out. "Are you the one?" earns that last slot.
+    wallArt: [
+      "/brand/player-one/box-front.jpg",
+      "/brand/player-one/box-back.png",
+      "/brand/player-one/frame-21.jpg",
+    ],
   },
 };

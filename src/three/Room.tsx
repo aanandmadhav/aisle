@@ -80,16 +80,33 @@ export function Room({
     [branding?.logo, branding?.logoTint]
   );
   const logoAspect = useImageAspect(branding?.logo);
-  const art = useMemo(
-    () => (branding?.wallArt ?? []).slice(0, 4).map((url) => getBrandTexture(url)),
-    [branding?.wallArt]
-  );
+  // Hung alternately down the two side walls, evenly spaced, so the room does
+  // not lean and no panel lands behind a rail end.
+  const artPanels = useMemo(() => {
+    const urls = (branding?.wallArt ?? []).slice(0, 6);
+    return urls.map((url, i) => {
+      const side = i % 2 === 0 ? -1 : 1;
+      const slot = Math.floor(i / 2);
+      const perSide = Math.ceil(urls.length / 2);
+      const run = (slot + 1) / (perSide + 1);
+      return {
+        url,
+        key: `art-${i}`,
+        position: [
+          side < 0 ? room.minX + 0.1 : room.maxX - 0.1,
+          2.05,
+          room.minZ + depth * run,
+        ] as [number, number, number],
+        rotationY: side < 0 ? Math.PI / 2 : -Math.PI / 2,
+      };
+    });
+  }, [branding?.wallArt, room.minX, room.maxX, room.minZ, depth]);
 
   // Wide enough that every walkway ends on part of the mark, which is what a
   // shop does with a wall. One small centred logo is hidden behind the first
   // rail from everywhere except the middle aisle.
   // Capped by height, not width, or a square logo grows through the ceiling.
-  const wallLogoWidth = Math.min(width * 0.5, 2.3 * logoAspect);
+  const wallLogoWidth = Math.min(width * 0.42, 1.6 * logoAspect);
   const wallLogoHeight = wallLogoWidth / logoAspect;
   const counterLogoWidth = COUNTER.width * 0.86;
 
@@ -105,26 +122,6 @@ export function Room({
     }
     return xs;
   }, [gondolas, room.minX, room.maxX]);
-
-  // Artwork alternates walls so the room does not lean to one side.
-  const artPanels = useMemo(
-    () =>
-      art.map((texture, i) => {
-        const side = i % 2 === 0 ? -1 : 1;
-        const run = i < 2 ? 0.34 : 0.66;
-        return {
-          texture,
-          key: `art-${i}`,
-          position: [
-            side < 0 ? room.minX + 0.09 : room.maxX - 0.09,
-            2.05,
-            room.minZ + depth * run,
-          ] as [number, number, number],
-          rotationY: side < 0 ? Math.PI / 2 : -Math.PI / 2,
-        };
-      }),
-    [art, room.minX, room.maxX, room.minZ, depth]
-  );
 
   return (
     <group>
@@ -198,7 +195,17 @@ export function Room({
         <group position={[cx, 2.05, room.minZ + 0.08]}>
           <mesh>
             <planeGeometry args={[wallLogoWidth, wallLogoHeight]} />
-            <meshBasicMaterial map={logo} transparent toneMapped={false} fog={false} />
+            {/*
+              Fogged and multiplied down on purpose. At full white with fog off
+              it stopped reading as paint on a wall and started reading as a
+              sign hovering in the room.
+            */}
+            <meshBasicMaterial
+              map={logo}
+              color={dark ? "#9aa4b4" : "#ffffff"}
+              transparent
+              toneMapped={false}
+            />
           </mesh>
           <pointLight
             position={[0, -0.2, 1.6]}
@@ -211,14 +218,14 @@ export function Room({
       )}
 
       {artPanels.map((panel) => (
-        <mesh
+        <ArtPanel
           key={panel.key}
+          url={panel.url}
           position={panel.position}
-          rotation={[0, panel.rotationY, 0]}
-        >
-          <planeGeometry args={[2.1, 2.1]} />
-          <meshBasicMaterial map={panel.texture} transparent toneMapped={false} />
-        </mesh>
+          rotationY={panel.rotationY}
+          accent={p.neonB ?? p.accent}
+          dark={dark}
+        />
       ))}
 
       {/*
@@ -283,6 +290,61 @@ export function Room({
       <mesh position={[counter.position.x, 2.35, room.maxZ - 0.09]} rotation={[0, Math.PI, 0]}>
         <planeGeometry args={[3.4, 3.4 * 0.156]} />
         <meshBasicMaterial map={sign} toneMapped={false} transparent />
+      </mesh>
+    </group>
+  );
+}
+
+/**
+ * One piece of merchant artwork on a wall, hung at its own proportions.
+ *
+ * Sized by height first: these arrive as anything from a square to a long
+ * banner, and a panel that fits the wall but not the ceiling is worse than a
+ * small one. Lit rather than emissive, with a backing plate, so it reads as
+ * something hung in the room instead of a hole cut in the wall.
+ */
+function ArtPanel({
+  url,
+  position,
+  rotationY,
+  accent,
+  dark,
+}: {
+  url: string;
+  position: [number, number, number];
+  rotationY: number;
+  accent: string;
+  dark: boolean;
+}) {
+  const texture = useMemo(() => getBrandTexture(url), [url]);
+  const aspect = useImageAspect(url, 1.5);
+  const width = Math.min(5, 2.2 * aspect);
+  const height = width / aspect;
+
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      <mesh position={[0, 0, -0.02]}>
+        <planeGeometry args={[width + 0.16, height + 0.16]} />
+        <meshBasicMaterial color="#05070c" />
+      </mesh>
+      <mesh>
+        <planeGeometry args={[width, height]} />
+        {/* Multiplied down: at full white these outshine the neon they hang in. */}
+        <meshBasicMaterial
+          map={texture}
+          color={dark ? "#aeb7c6" : "#ffffff"}
+          transparent
+          toneMapped={false}
+        />
+      </mesh>
+      <mesh position={[0, height / 2 + 0.16, 0.04]}>
+        <boxGeometry args={[width * 0.8, 0.025, 0.025]} />
+        <meshStandardMaterial
+          color={accent}
+          emissive={accent}
+          emissiveIntensity={3}
+          toneMapped={false}
+        />
       </mesh>
     </group>
   );

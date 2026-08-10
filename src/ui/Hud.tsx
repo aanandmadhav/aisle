@@ -9,9 +9,13 @@ import { Compass, DriveControls } from "./DriveControls";
 export function Hud({
   store,
   template,
+  muted,
+  onToggleMute,
 }: {
   store: StoreData;
   template: StoreTemplate;
+  muted: boolean;
+  onToggleMute: () => void;
 }) {
   const cart = useShop((s) => s.cart);
   const setCartOpen = useShop((s) => s.setCartOpen);
@@ -60,15 +64,40 @@ export function Hud({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => setCartOpen(true)}
-          className="pointer-events-auto flex items-center gap-2 rounded-2xl px-4 py-3 text-sm font-semibold text-white shadow-[0_8px_30px_rgba(0,0,0,0.28)] transition-transform active:scale-95"
-          style={{ background: template.palette.accent }}
-        >
-          <CartIcon />
-          <span className="tabular-nums">{count}</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onToggleMute}
+            aria-pressed={muted}
+            aria-label={muted ? "Turn the music on" : "Turn the music off"}
+            className="pointer-events-auto rounded-2xl p-3 backdrop-blur-md transition-colors"
+            style={
+              dark
+                ? {
+                    background: "rgba(10,12,17,0.62)",
+                    border: "1px solid rgba(255,255,255,0.12)",
+                    color: muted ? "rgba(255,255,255,0.38)" : "#fff",
+                  }
+                : {
+                    background: "rgba(255,255,255,0.78)",
+                    boxShadow: "0 8px 30px rgba(0,0,0,0.10)",
+                    color: muted ? "#a3a3a3" : "#171717",
+                  }
+            }
+          >
+            <SpeakerIcon muted={muted} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setCartOpen(true)}
+            className="pointer-events-auto flex items-center gap-2 rounded-2xl px-4 py-3 text-sm font-semibold text-white shadow-[0_8px_30px_rgba(0,0,0,0.28)] transition-transform active:scale-95"
+            style={{ background: template.palette.accent }}
+          >
+            <CartIcon />
+            <span className="tabular-nums">{count}</span>
+          </button>
+        </div>
       </div>
 
       <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-end justify-between gap-3 p-4 sm:p-6">
@@ -171,6 +200,42 @@ function HoverTag() {
     >
       {hovered.title}
     </div>
+  );
+}
+
+function SpeakerIcon({ muted }: { muted: boolean }) {
+  return (
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden>
+      <path
+        d="M4 9.5h3.2L12 5.4v13.2L7.2 14.5H4z"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinejoin="round"
+      />
+      {muted ? (
+        <path
+          d="m16 9.5 4.5 5m0-5-4.5 5"
+          stroke="currentColor"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+        />
+      ) : (
+        <>
+          <path
+            d="M15.8 9.2a4 4 0 0 1 0 5.6"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+          />
+          <path
+            d="M18.4 6.8a7.5 7.5 0 0 1 0 10.4"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+          />
+        </>
+      )}
+    </svg>
   );
 }
 

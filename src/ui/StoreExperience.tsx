@@ -10,6 +10,7 @@ import { CartDrawer } from "./CartDrawer";
 import { PressStart } from "./PressStart";
 import { useShop } from "@/state/useShop";
 import { prepareResizeObserver } from "@/three/resizeObserver";
+import { useStoreMusic } from "@/audio/useStoreMusic";
 
 /**
  * Everything the shopper sees. The 3D canvas is one layer; the cart, product
@@ -21,6 +22,7 @@ export function StoreExperience({ store }: { store: StoreData }) {
   const [entered, setEntered] = useState(false);
   const [canRender, setCanRender] = useState(false);
   const clear = useShop((s) => s.clear);
+  const { muted, toggleMute } = useStoreMusic(template.id, entered);
 
   useEffect(() => () => clear(), [clear]);
 
@@ -45,7 +47,12 @@ export function StoreExperience({ store }: { store: StoreData }) {
 
       {entered ? (
         <>
-          <Hud store={store} template={template} />
+          <Hud
+            store={store}
+            template={template}
+            muted={muted}
+            onToggleMute={toggleMute}
+          />
           <ProductPanel template={template} />
           <CartDrawer store={store} template={template} />
         </>
