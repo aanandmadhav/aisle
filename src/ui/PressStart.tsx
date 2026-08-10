@@ -90,7 +90,7 @@ export function PressStart({
         </p>
 
         <Link
-          href="/"
+          href="/demos"
           className="mt-7 inline-block font-mono text-[10px] uppercase tracking-[0.22em] text-white/25 underline-offset-4 hover:text-white/60 hover:underline"
         >
           All demos
@@ -148,7 +148,7 @@ function PlainDoor({
           Enter the store
         </button>
         <Link
-          href="/"
+          href="/demos"
           className="mt-3 inline-block text-[12px] font-medium text-neutral-400 underline-offset-2 hover:underline"
         >
           Back to all demos

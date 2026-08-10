@@ -4,9 +4,11 @@
   --color-neutral-150: oklch(0.955 0 0);
 }
 
+/* The store fills the viewport and pins itself; the marketing pages scroll
+   past it, so this has to be a floor rather than a fixed height. */
 html,
 body {
-  height: 100%;
+  min-height: 100%;
   overscroll-behavior: none;
 }
 

@@ -1,18 +1,34 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
+const DESCRIPTION =
+  "Aisle turns a Shopify catalogue into a shop floor people walk through. No 3D work, no app install, no API token, and checkout stays on Shopify.";
+
+/** Set NEXT_PUBLIC_SITE_URL once the subdomain is decided; OG images need it absolute. */
+const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://aisle.mediamen.services";
+
 export const metadata: Metadata = {
-  title: "Aisle — walk-in stores for Shopify",
-  description:
-    "A 3D store your customers walk through, built from your existing Shopify catalogue. Checkout stays on Shopify.",
+  metadataBase: new URL(SITE_URL),
+  title: "Aisle, walk-in stores for Shopify",
+  description: DESCRIPTION,
+  openGraph: {
+    title: "Aisle, walk-in stores for Shopify",
+    description: DESCRIPTION,
+    images: ["/marketing/hero-aisle.webp"],
+    type: "website",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Aisle, walk-in stores for Shopify",
+    description: DESCRIPTION,
+    images: ["/marketing/hero-aisle.webp"],
+  },
 };
 
 export const viewport: Viewport = {
-  themeColor: "#1c1917",
+  themeColor: "#05060a",
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
 };
 
 export default function RootLayout({
@@ -20,7 +36,7 @@ export default function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en">
-      <body className="bg-neutral-100 text-neutral-900">{children}</body>
+      <body className="bg-[#05060a] text-white">{children}</body>
     </html>
   );
 }
