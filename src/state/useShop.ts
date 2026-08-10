@@ -21,6 +21,8 @@ interface ShopState {
   hasMoved: boolean;
   /** True while the trolley is parked within reach of the checkout counter. */
   atCounter: boolean;
+  /** Set on the first drag, so the "how to look around" note can retire. */
+  hasLooked: boolean;
 
   add: (product: Product, qty?: number, variant?: ProductVariant) => void;
   setQty: (key: string, qty: number) => void;
@@ -31,6 +33,7 @@ interface ShopState {
   hover: (product: Product | null) => void;
   setCartOpen: (open: boolean) => void;
   markMoved: () => void;
+  markLooked: () => void;
   setAtCounter: (at: boolean) => void;
 }
 
@@ -42,6 +45,7 @@ export const useShop = create<ShopState>((set) => ({
   cartOpen: false,
   hasMoved: false,
   atCounter: false,
+  hasLooked: false,
 
   add: (product, qty = 1, variant) =>
     set((s) => {
@@ -71,6 +75,7 @@ export const useShop = create<ShopState>((set) => ({
   hover: (product) => set({ hovered: product }),
   setCartOpen: (cartOpen) => set({ cartOpen }),
   markMoved: () => set({ hasMoved: true }),
+  markLooked: () => set({ hasLooked: true }),
   setAtCounter: (atCounter) => set({ atCounter }),
 }));
 

@@ -24,6 +24,16 @@ export function StoreExperience({ store }: { store: StoreData }) {
   const clear = useShop((s) => s.clear);
   const { muted, toggleMute } = useStoreMusic(template.id, entered);
 
+  // ?enter=1 skips the door. Wanted for marketing captures and for linking
+  // somebody straight onto the shop floor. Read off the URL rather than
+  // through useSearchParams, which would drag this statically rendered page
+  // into a Suspense boundary for the sake of one flag.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("enter") === "1") {
+      setEntered(true);
+    }
+  }, []);
+
   useEffect(() => () => clear(), [clear]);
 
   // Resolves within a frame on a healthy browser, and always before the

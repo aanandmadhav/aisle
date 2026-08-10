@@ -28,6 +28,11 @@ import { beginPointer, movePointer, pointer, wasTap } from "./input";
 import { held, normaliseKey, nudgeZoom, orbit, releaseAll, view } from "./controls";
 import { useShop } from "@/state/useShop";
 
+/** Set once at module load; the Canvas only reads gl options on creation. */
+const CAPTURE_MODE =
+  typeof window !== "undefined" &&
+  new URLSearchParams(window.location.search).get("capture") === "1";
+
 const DRAG_SENSITIVITY = 0.0045;
 /** Metres of follow distance per wheel notch. */
 const ZOOM_PER_NOTCH = 0.0024;
@@ -137,11 +142,17 @@ export function StoreCanvas({ store }: { store: StoreData }) {
         }
 
         if (active.size !== 1) return;
-        orbit(
-          (e.clientX - last.current.x) * DRAG_SENSITIVITY,
-          (e.clientY - last.current.y) * DRAG_SENSITIVITY
-        );
+        const dx = e.clientX - last.current.x;
+        const dy = e.clientY - last.current.y;
+        orbit(dx * DRAG_SENSITIVITY, dy * DRAG_SENSITIVITY);
         last.current = { x: e.clientX, y: e.clientY };
+
+        // Read straight off the store rather than subscribing: this runs on
+        // every pointer move, and a subscription here would re-render the
+        // whole scene for a flag that flips once.
+        if (Math.abs(dx) + Math.abs(dy) > 2 && !useShop.getState().hasLooked) {
+          useShop.getState().markLooked();
+        }
       }}
       onPointerUp={(e) => {
         touches.current.delete(e.pointerId);
@@ -161,7 +172,14 @@ export function StoreCanvas({ store }: { store: StoreData }) {
         dpr={[1, 1.75]}
         performance={{ min: 0.55 }}
         resize={{ scroll: false, debounce: { scroll: 0, resize: 0 } }}
-        gl={{ antialias: true, powerPreference: "high-performance" }}
+        gl={{
+          antialias: true,
+          powerPreference: "high-performance",
+          // ?capture=1 keeps the drawing buffer so toDataURL returns pixels
+          // instead of black. Off by default: holding that buffer costs real
+          // frames on mobile GPUs, and it is only ever wanted for stills.
+          preserveDrawingBuffer: CAPTURE_MODE,
+        }}
         camera={{ fov: 62, near: 0.05, far: 70, position: startCamera }}
         onCreated={(state) => {
           if (process.env.NODE_ENV !== "production") {

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { StoreTemplate } from "@/types";
 import { cartState } from "@/three/cartState";
 import { MAX_ZOOM, MIN_ZOOM, nudgeZoom, press, release, view } from "@/three/controls";
+import { useShop } from "@/state/useShop";
 
 /**
  * On-screen driving. Directions are camera-relative, matching WASD: up drives
@@ -18,15 +19,20 @@ import { MAX_ZOOM, MIN_ZOOM, nudgeZoom, press, release, view } from "@/three/con
  */
 export function DriveControls({ template }: { template: StoreTemplate }) {
   const accent = template.palette.accent;
+  const hasLooked = useShop((s) => s.hasLooked);
 
   return (
     <div className="flex flex-col items-end gap-2">
       {/*
         Looking around is the half of the controls with no button to press, so
-        it is the half that has to be written down.
+        it is the half that has to be written down. It retires on the first
+        drag: an instruction you have already followed is just clutter.
       */}
       <p
-        className="pointer-events-none max-w-[15.5rem] rounded-xl px-3 py-2 text-right text-[11.5px] leading-snug text-white/55"
+        aria-hidden={hasLooked}
+        className={`pointer-events-none max-w-[15.5rem] rounded-xl px-3 py-2 text-right text-[11.5px] leading-snug text-white/55 transition-opacity duration-500 ${
+          hasLooked ? "opacity-0" : "opacity-100"
+        }`}
         style={{
           background: "rgba(10,12,17,0.62)",
           backdropFilter: "blur(6px)",
