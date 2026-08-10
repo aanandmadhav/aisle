@@ -5,12 +5,6 @@
  * open this product, or finish looking around. This module is the single
  * source of truth that lets every handler tell them apart.
  */
-/** Camera orbit offsets driven by dragging. */
-export interface LookRef {
-  yaw: number;
-  pitch: number;
-}
-
 export const pointer = {
   downX: 0,
   downY: 0,

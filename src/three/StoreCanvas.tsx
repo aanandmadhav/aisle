@@ -23,13 +23,15 @@ import { RailSigns, SizeTags } from "./RailSigns";
 import { CAM_BACK, CAM_UP, CartPlayer } from "./CartPlayer";
 import { CartLoad } from "./CartLoad";
 import { FocusGarment } from "./FocusGarment";
-import { beginPointer, movePointer, pointer, wasTap, type LookRef } from "./input";
-import { held, nudgeZoom, releaseAll } from "./controls";
+import { beginPointer, movePointer, pointer, wasTap } from "./input";
+import { held, nudgeZoom, orbit, releaseAll, view } from "./controls";
 import { useShop } from "@/state/useShop";
 
-const DRAG_SENSITIVITY = 0.0042;
+const DRAG_SENSITIVITY = 0.0045;
 /** Metres of follow distance per wheel notch. */
-const ZOOM_PER_NOTCH = 0.0022;
+const ZOOM_PER_NOTCH = 0.0024;
+/** Metres of follow distance per pixel of pinch. */
+const ZOOM_PER_PINCH_PX = 0.012;
 
 export function StoreCanvas({ store }: { store: StoreData }) {
   const template = useMemo(() => getTemplate(store.templateId), [store.templateId]);
@@ -61,19 +63,17 @@ export function StoreCanvas({ store }: { store: StoreData }) {
     [pose]
   );
 
-  const look = useRef<LookRef>({ yaw: 0, pitch: 0 });
+  const spread = (points: { x: number; y: number }[]) =>
+    Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
+
   const moveTarget = useRef<THREE.Vector3 | null>(null);
-  const isDown = useRef(false);
   const last = useRef({ x: 0, y: 0 });
+  /** Live touches, so one finger orbits and two pinch. */
+  const touches = useRef(new Map<number, { x: number; y: number }>());
+  const pinchDistance = useRef(0);
   const wrapRef = useRef<HTMLDivElement>(null);
 
   const markMoved = useShop((s) => s.markMoved);
-
-  // Horizontal only. A free vertical angle made it impossible to get back to a
-  // sensible eye level, and there is nothing above the rails worth looking at.
-  const applyLook = useCallback((dx: number) => {
-    look.current.yaw -= dx * DRAG_SENSITIVITY;
-  }, []);
 
   // Keyboard for free mode.
   useEffect(() => {
@@ -110,21 +110,47 @@ export function StoreCanvas({ store }: { store: StoreData }) {
       ref={wrapRef}
       className="absolute inset-0 h-full w-full touch-none"
       onPointerDown={(e) => {
-        isDown.current = true;
+        touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
         last.current = { x: e.clientX, y: e.clientY };
+        pinchDistance.current = 0;
         beginPointer(e.nativeEvent);
       }}
       onPointerMove={(e) => {
-        movePointer(e.nativeEvent, isDown.current);
-        if (!isDown.current) return;
-        applyLook(e.clientX - last.current.x);
+        const active = touches.current;
+        if (active.has(e.pointerId)) {
+          active.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        }
+        movePointer(e.nativeEvent, active.size > 0);
+
+        if (active.size >= 2) {
+          // Two fingers: pinch to zoom, and never orbit at the same time.
+          const points = [...active.values()].slice(0, 2);
+          const distance = spread(points);
+          if (pinchDistance.current > 0) {
+            nudgeZoom((pinchDistance.current - distance) * ZOOM_PER_PINCH_PX);
+          }
+          pinchDistance.current = distance;
+          return;
+        }
+
+        if (active.size !== 1) return;
+        orbit(
+          (e.clientX - last.current.x) * DRAG_SENSITIVITY,
+          (e.clientY - last.current.y) * DRAG_SENSITIVITY
+        );
         last.current = { x: e.clientX, y: e.clientY };
       }}
-      onPointerUp={() => {
-        isDown.current = false;
+      onPointerUp={(e) => {
+        touches.current.delete(e.pointerId);
+        pinchDistance.current = 0;
       }}
-      onPointerLeave={() => {
-        isDown.current = false;
+      onPointerCancel={(e) => {
+        touches.current.delete(e.pointerId);
+        pinchDistance.current = 0;
+      }}
+      onPointerLeave={(e) => {
+        touches.current.delete(e.pointerId);
+        pinchDistance.current = 0;
       }}
       onWheel={(e) => nudgeZoom(e.deltaY * ZOOM_PER_NOTCH)}
     >
@@ -187,7 +213,6 @@ export function StoreCanvas({ store }: { store: StoreData }) {
         <SceneProbe />
         <MoveMarker moveTarget={moveTarget} color={template.palette.accent} />
         <CartPlayer
-          look={look}
           moveTarget={moveTarget}
           clamp={clamp}
           spawn={pose.position}

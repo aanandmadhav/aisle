@@ -6,30 +6,27 @@ import * as THREE from "three";
 import type { StoreTemplate } from "@/types";
 import { CART, cartFrameGeometry } from "./geometry";
 import { cartState } from "./cartState";
-import { held, isDriving, view } from "./controls";
+import { isSprinting, moveInput, view } from "./controls";
 import { useShop } from "@/state/useShop";
-import type { LookRef } from "./input";
 
 const MAX_SPEED = 2.5;
-const ACCEL = 4.4;
-const BRAKE = 7;
-const MAX_TURN = 2.9;
+const ACCEL = 4.6;
+const BRAKE = 7.5;
+/** How fast the cart swings to face where it is going. */
+const TURN_RATE = 5.5;
 
-/** Default follow distance. Scroll adjusts it at runtime via controls.view. */
-export const CAM_BACK = 2.9;
-/** High enough to see into the basket, which is the point of the whole rig. */
-export const CAM_UP = 1.98;
-/** Position spring. The heading spring is slower on purpose, so turns swing. */
-const CAM_POS_LAMBDA = 6;
-const CAM_YAW_LAMBDA = 3.4;
+/** Point the camera orbits, measured up from the floor at the cart. */
+const FOCUS_HEIGHT = 1.02;
+/** Camera catch-up. Fast enough to feel attached, slow enough to breathe. */
+const CAM_LAMBDA = 9;
+/** Never let the camera drop below this, whatever the pitch. */
+const CAM_MIN_HEIGHT = 0.55;
+/** Above this the camera is over the fixtures, so it stops being pushed out. */
+const FIXTURE_TOP = 2.5;
 
-const forward = new THREE.Vector3();
-const desired = new THREE.Vector3();
-const lookAt = new THREE.Vector3();
-const outward = new THREE.Vector3();
-const viewDir = new THREE.Vector3();
-const sideways = new THREE.Vector3();
-const UP = new THREE.Vector3(0, 1, 0);
+/** Distance and height used to compose the very first frame. */
+export const CAM_BACK = 3.1;
+export const CAM_UP = 1.9;
 
 /** How far out from the rail the camera sits when framing a garment. */
 const FOCUS_DISTANCE = 1.95;
@@ -42,6 +39,15 @@ const FOCUS_DISTANCE = 1.95;
 const FOCUS_NDC_X = -0.4;
 const FOCUS_NDC_Y = 0.34;
 
+const forward = new THREE.Vector3();
+const desired = new THREE.Vector3();
+const focus = new THREE.Vector3();
+const lookAt = new THREE.Vector3();
+const outward = new THREE.Vector3();
+const viewDir = new THREE.Vector3();
+const sideways = new THREE.Vector3();
+const UP = new THREE.Vector3(0, 1, 0);
+
 function wrapAngle(a: number) {
   return Math.atan2(Math.sin(a), Math.cos(a));
 }
@@ -52,22 +58,21 @@ function approach(current: number, target: number, maxDelta: number) {
 }
 
 /**
- * The trolley is the avatar and the camera rides behind it.
+ * The trolley is the avatar; the camera orbits it.
  *
- * Tap-to-move steers the cart to the tapped point; free roam drives it with
- * W/S for throttle and A/D to turn, which is how a cart actually behaves.
- * Dragging orbits the camera around the cart and decays back to centre once
- * you start moving again, so you can look at a rail without losing the road.
+ * Movement is camera-relative, which is what every third-person game does and
+ * what makes a single stick or WASD legible: W drives away from the camera, D
+ * drives to its right, and the cart turns to face wherever it is heading. The
+ * camera angle is changed by dragging and by nothing else, and it never snaps
+ * back on its own, so looking at a rail and then driving does not fight you.
  */
 export function CartPlayer({
-  look,
   moveTarget,
   clamp,
   spawn,
   heading,
   template,
 }: {
-  look: RefObject<LookRef>;
   moveTarget: RefObject<THREE.Vector3 | null>;
   clamp: (v: THREE.Vector3) => THREE.Vector3;
   spawn: THREE.Vector3;
@@ -81,16 +86,15 @@ export function CartPlayer({
   const pos = useRef(new THREE.Vector3(spawn.x, 0, spawn.z));
   const yaw = useRef(heading);
   const speed = useRef(0);
-  const turnRate = useRef(0);
-  const camYaw = useRef(heading);
+  const angular = useRef(0);
   const spin = useRef(0);
   const wobble = useRef(0);
 
   const selected = useShop((s) => s.selected);
   const focusPose = useShop((s) => s.focusPose);
   const cartOpen = useShop((s) => s.cartOpen);
-  const size = useThree((s) => s.size);
   const markMoved = useShop((s) => s.markMoved);
+  const size = useThree((s) => s.size);
 
   const frameGeo = useMemo(() => cartFrameGeometry(), []);
   const wheelGeo = useMemo(
@@ -112,7 +116,7 @@ export function CartPlayer({
   useLayoutEffect(() => {
     pos.current.set(spawn.x, 0, spawn.z);
     yaw.current = heading;
-    camYaw.current = heading;
+    view.yaw = heading;
     cartState.position.copy(pos.current);
     cartState.heading = heading;
   }, [spawn, heading]);
@@ -122,46 +126,56 @@ export function CartPlayer({
     const frozen = selected !== null || cartOpen;
 
     let targetSpeed = 0;
-    let targetTurn = 0;
+    let wantedHeading: number | null = null;
 
-    if (!frozen && isDriving()) {
+    const input = frozen ? null : moveInput();
+
+    if (input) {
+      // Manual driving always wins, so there is no mode to be stuck in.
       moveTarget.current = null;
-      const throttle = (held.has("w") ? 1 : 0) - (held.has("s") ? 1 : 0);
-      const steer = (held.has("a") ? 1 : 0) - (held.has("d") ? 1 : 0);
-      targetSpeed = throttle * MAX_SPEED * (held.has("shift") ? 1.45 : 1);
-      // Reversing inverts the steering, the way a real trolley behaves.
-      targetTurn = steer * MAX_TURN * (throttle < 0 ? -1 : 1);
+      // Camera space to world. Camera forward is (-sin yaw, 0, -cos yaw) and
+      // its right is (cos yaw, 0, -sin yaw).
+      const sy = Math.sin(view.yaw);
+      const cy = Math.cos(view.yaw);
+      const wx = -sy * input.y + cy * input.x;
+      const wz = -cy * input.y - sy * input.x;
+      wantedHeading = Math.atan2(-wx, -wz);
+      targetSpeed = MAX_SPEED * (isSprinting() ? 1.45 : 1);
       markMoved();
     } else if (!frozen && moveTarget.current) {
       const target = moveTarget.current;
       const dx = target.x - pos.current.x;
       const dz = target.z - pos.current.z;
-      const dist = Math.hypot(dx, dz);
+      const distance = Math.hypot(dx, dz);
 
-      if (dist < 0.22) {
+      if (distance < 0.22) {
         moveTarget.current = null;
       } else {
-        // Local forward is -Z, so the heading that points at the target is
-        // atan2(-dx, -dz).
-        const wanted = Math.atan2(-dx, -dz);
-        const error = wrapAngle(wanted - yaw.current);
-        targetTurn = THREE.MathUtils.clamp(error * 3.2, -MAX_TURN, MAX_TURN);
-        // Ease off the throttle mid-turn and again on the approach, so the
-        // cart arcs into place instead of pirouetting.
-        const straightness = 1 - Math.min(Math.abs(error) / 1.5, 0.8);
-        targetSpeed = Math.min(MAX_SPEED * straightness, dist * 2.1);
+        wantedHeading = Math.atan2(-dx, -dz);
+        // Ease off on the approach so it arrives rather than stops dead.
+        targetSpeed = Math.min(MAX_SPEED, distance * 2.1);
         markMoved();
       }
     }
 
-    const rate = Math.abs(targetSpeed) > Math.abs(speed.current) ? ACCEL : BRAKE;
-    const prevSpeed = speed.current;
-    speed.current = approach(speed.current, targetSpeed, rate * delta);
-    turnRate.current = approach(turnRate.current, targetTurn, 9 * delta);
+    // ---- heading ----
+    const previousYaw = yaw.current;
+    if (wantedHeading !== null) {
+      const error = wrapAngle(wantedHeading - yaw.current);
+      const step = TURN_RATE * delta;
+      yaw.current = wrapAngle(
+        yaw.current + THREE.MathUtils.clamp(error, -step, step)
+      );
+      // Slow down while swinging round, so tight turns arc instead of pivoting
+      // at full speed. Never below a third, or the cart feels stuck.
+      targetSpeed *= 0.35 + 0.65 * Math.max(0, Math.cos(error));
+    }
+    angular.current = wrapAngle(yaw.current - previousYaw) / Math.max(delta, 0.0001);
 
-    // A trolley barely steers when it is not rolling.
-    const grip = Math.min(Math.abs(speed.current) / 0.5, 1);
-    yaw.current = wrapAngle(yaw.current + turnRate.current * grip * delta);
+    // ---- speed ----
+    const rate = targetSpeed > speed.current ? ACCEL : BRAKE;
+    const previousSpeed = speed.current;
+    speed.current = approach(speed.current, targetSpeed, rate * delta);
 
     forward.set(-Math.sin(yaw.current), 0, -Math.cos(yaw.current));
     pos.current.addScaledVector(forward, speed.current * delta);
@@ -176,27 +190,27 @@ export function CartPlayer({
     if (cart) {
       cart.position.copy(pos.current);
       cart.rotation.y = yaw.current;
-      // Lean out of the turn and squat under acceleration.
-      const lean = THREE.MathUtils.clamp(turnRate.current * grip * 0.055, -0.1, 0.1);
+      const lean = THREE.MathUtils.clamp(angular.current * 0.045, -0.12, 0.12);
       cart.rotation.z += (lean - cart.rotation.z) * Math.min(1, delta * 8);
-      const accel = (speed.current - prevSpeed) / Math.max(delta, 0.0001);
+      const accel = (speed.current - previousSpeed) / Math.max(delta, 0.0001);
       const squat = THREE.MathUtils.clamp(-accel * 0.006, -0.045, 0.045);
       cart.rotation.x += (squat - cart.rotation.x) * Math.min(1, delta * 7);
 
       cartState.loadPoint
         .set(0, CART.loadFloor, 0)
-        .applyAxisAngle(THREE.Object3D.DEFAULT_UP, yaw.current)
+        .applyAxisAngle(UP, yaw.current)
         .add(pos.current);
     }
 
     // ---- wheels ----
     spin.current += (speed.current / CART.wheelRadius) * delta;
     wobble.current += delta * 13;
+    const rolling = Math.min(Math.abs(speed.current) / 0.5, 1);
     wheelRefs.current.forEach((w, i) => {
       if (!w) return;
       w.rotation.y = spin.current;
       // The front-left caster is the one that never behaves.
-      if (i === 0) w.rotation.x = Math.sin(wobble.current) * 0.14 * grip;
+      if (i === 0) w.rotation.x = Math.sin(wobble.current) * 0.14 * rolling;
     });
 
     // ---- camera ----
@@ -212,8 +226,7 @@ export function CartPlayer({
       const perspective = camera as THREE.PerspectiveCamera;
       const halfHeight =
         FOCUS_DISTANCE * Math.tan(THREE.MathUtils.degToRad(perspective.fov) / 2);
-      const portrait = size.height > size.width;
-      if (portrait) {
+      if (size.height > size.width) {
         lookAt.y -= FOCUS_NDC_Y * halfHeight;
       } else {
         sideways.copy(viewDir).cross(UP).normalize();
@@ -224,55 +237,27 @@ export function CartPlayer({
         );
       }
       camera.lookAt(lookAt);
-
-      const focusCam = camera as THREE.PerspectiveCamera;
-      const base = focusCam.userData.baseFov ?? focusCam.fov;
-      if (Math.abs(focusCam.fov - base) > 0.02) {
-        focusCam.fov += (base - focusCam.fov) * Math.min(1, delta * 5);
-        focusCam.updateProjectionMatrix();
-      }
+      settleFov(camera as THREE.PerspectiveCamera, 0, delta);
       return;
     }
 
-    // Drag offsets the orbit; it unwinds once you are moving again.
-    if (Math.abs(speed.current) > 0.3) {
-      look.current.yaw *= Math.max(0, 1 - delta * 1.6);
-    }
-    const wantYaw = yaw.current + look.current.yaw;
-    const t = 1 - Math.exp(-CAM_YAW_LAMBDA * delta);
-    camYaw.current = wrapAngle(
-      camYaw.current + wrapAngle(wantYaw - camYaw.current) * t
-    );
-
-    const back = view.zoom;
+    // Orbit. The look target is pinned to the cart, so throttle can never
+    // change the vertical angle: only dragging does.
+    focus.set(pos.current.x, FOCUS_HEIGHT, pos.current.z);
+    const cosPitch = Math.cos(view.pitch);
     desired.set(
-      pos.current.x + Math.sin(camYaw.current) * back,
+      focus.x + Math.sin(view.yaw) * view.zoom * cosPitch,
       0,
-      pos.current.z + Math.cos(camYaw.current) * back
+      focus.z + Math.cos(view.yaw) * view.zoom * cosPitch
     );
-    // The camera trails far enough behind to end up inside a wall or a rail
-    // when the cart is near one. Same clamp as the cart, so it slides along
-    // the obstruction instead of clipping through it.
-    clamp(desired);
-    // Height rises a little as you pull back, so a wide view looks down the
-    // aisle rather than along the floor.
-    desired.y = CAM_UP + (back - CAM_BACK) * 0.22;
-    camera.position.lerp(desired, 1 - Math.exp(-CAM_POS_LAMBDA * delta));
+    const height = focus.y + Math.sin(view.pitch) * view.zoom;
+    // Only push the camera out of fixtures while it is low enough to hit one.
+    if (height < FIXTURE_TOP) clamp(desired);
+    desired.y = Math.max(height, CAM_MIN_HEIGHT);
 
-    const lead = 1.3 * (speed.current / MAX_SPEED);
-    lookAt.set(
-      pos.current.x + forward.x * lead,
-      0.92,
-      pos.current.z + forward.z * lead
-    );
-    camera.lookAt(lookAt);
-
-    const cam = camera as THREE.PerspectiveCamera;
-    const targetFov = (cam.userData.baseFov ?? cam.fov) + Math.abs(speed.current) * 2.2;
-    if (Math.abs(cam.fov - targetFov) > 0.02) {
-      cam.fov += (targetFov - cam.fov) * Math.min(1, delta * 4);
-      cam.updateProjectionMatrix();
-    }
+    camera.position.lerp(desired, 1 - Math.exp(-CAM_LAMBDA * delta));
+    camera.lookAt(focus);
+    settleFov(camera as THREE.PerspectiveCamera, Math.abs(speed.current) * 0.9, delta);
   });
 
   const accent = template.palette.accent;
@@ -323,4 +308,13 @@ export function CartPlayer({
       />
     </group>
   );
+}
+
+/** Widen slightly with speed, and unwind when the cart stops. */
+function settleFov(camera: THREE.PerspectiveCamera, boost: number, delta: number) {
+  const base = camera.userData.baseFov ?? camera.fov;
+  const target = base + boost;
+  if (Math.abs(camera.fov - target) < 0.02) return;
+  camera.fov += (target - camera.fov) * Math.min(1, delta * 4);
+  camera.updateProjectionMatrix();
 }

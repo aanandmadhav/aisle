@@ -6,7 +6,8 @@ import { cartState } from "@/three/cartState";
 import { MAX_ZOOM, MIN_ZOOM, nudgeZoom, press, release, view } from "@/three/controls";
 
 /**
- * On-screen driving.
+ * On-screen driving. Directions are camera-relative, matching WASD: up drives
+ * away from the camera, right drives to its right.
  *
  * These write into the same key set the physical keyboard uses, so there is
  * one code path for both and a phone is never a second-class citizen.
@@ -19,9 +20,9 @@ export function DriveControls({ template }: { template: StoreTemplate }) {
       <div />
       <Pad label="Forward" glyph="▲" driveKey="w" accent={accent} />
       <div />
-      <Pad label="Turn left" glyph="◀" driveKey="a" accent={accent} />
+      <Pad label="Left" glyph="◀" driveKey="a" accent={accent} />
       <Pad label="Back" glyph="▼" driveKey="s" accent={accent} />
-      <Pad label="Turn right" glyph="▶" driveKey="d" accent={accent} />
+      <Pad label="Right" glyph="▶" driveKey="d" accent={accent} />
     </div>
   );
 }
@@ -90,32 +91,31 @@ function Pad({
 }
 
 /**
- * Which way you are facing and how far back the camera sits.
- *
- * The vertical angle is fixed by design, so the only orientation worth
- * showing is the heading. Without it a dark room full of similar aisles gets
- * disorienting fast.
+ * Where the camera is pointing, where the cart is pointing relative to it, and
+ * how far back you are zoomed. A dark room of near-identical aisles gets
+ * disorienting fast without it.
  */
 export function Compass({ template }: { template: StoreTemplate }) {
   const accent = template.palette.accent;
   const cool = template.palette.neonB ?? accent;
-  const [heading, setHeading] = useState(0);
-  const [zoom, setZoom] = useState(view.zoom);
+  const [state, setState] = useState({ camera: 0, cart: 0, zoom: view.zoom });
   const frame = useRef(0);
 
   useEffect(() => {
     const tick = () => {
-      setHeading(cartState.heading);
-      setZoom(view.zoom);
+      setState({ camera: view.yaw, cart: cartState.heading, zoom: view.zoom });
       frame.current = requestAnimationFrame(tick);
     };
     frame.current = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame.current);
   }, []);
 
-  // Store forward is -Z. Heading 0 means facing into the store.
-  const degrees = Math.round(((-heading * 180) / Math.PI + 360) % 360);
-  const zoomPct = Math.round(((zoom - MIN_ZOOM) / (MAX_ZOOM - MIN_ZOOM)) * 100);
+  // Movement is camera-relative, so the camera angle is the frame of reference
+  // the shopper is actually thinking in. The needle shows where the cart is
+  // pointing relative to that, which is what tells you a turn has landed.
+  const degrees = Math.round(((-state.camera * 180) / Math.PI + 360) % 360);
+  const needle = Math.round(((state.cart - state.camera) * -180) / Math.PI);
+  const zoomPct = Math.round(((state.zoom - MIN_ZOOM) / (MAX_ZOOM - MIN_ZOOM)) * 100);
 
   return (
     <div
@@ -126,9 +126,9 @@ export function Compass({ template }: { template: StoreTemplate }) {
         backdropFilter: "blur(6px)",
       }}
     >
-      <svg width="38" height="38" viewBox="0 0 40 40" aria-label={`Facing ${degrees} degrees`}>
+      <svg width="38" height="38" viewBox="0 0 40 40" aria-label={`Camera at ${degrees} degrees`}>
         <circle cx="20" cy="20" r="15" fill="none" stroke="rgba(255,255,255,0.16)" strokeWidth="1" />
-        <g transform={`rotate(${degrees} 20 20)`}>
+        <g transform={`rotate(${needle} 20 20)`}>
           <path d="M20 7 L23.4 20 L20 17.6 L16.6 20 Z" fill={accent} />
           <path d="M20 33 L16.6 20 L20 22.4 L23.4 20 Z" fill="rgba(255,255,255,0.28)" />
         </g>
