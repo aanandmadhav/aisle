@@ -4,12 +4,12 @@ import { useEffect, useState } from "react";
 import type { Product, StoreTemplate } from "@/types";
 import { formatMoney, useShop } from "@/state/useShop";
 import { shelfImageUrl } from "@/three/textures";
+import { queuePick } from "@/three/cartState";
 
 export function ProductPanel({ template }: { template: StoreTemplate }) {
   const product = useShop((s) => s.selected);
   const select = useShop((s) => s.select);
   const add = useShop((s) => s.add);
-  const setCartOpen = useShop((s) => s.setCartOpen);
   const [qty, setQty] = useState(1);
 
   useEffect(() => {
@@ -72,8 +72,8 @@ export function ProductPanel({ template }: { template: StoreTemplate }) {
             type="button"
             onClick={() => {
               add(product, qty);
+              queuePick(product, qty);
               select(null);
-              setCartOpen(true);
             }}
             className="flex-1 rounded-xl px-4 py-3 text-sm font-semibold text-white transition-transform active:scale-[0.98]"
             style={{ background: template.palette.accent }}

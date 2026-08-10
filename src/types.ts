@@ -15,24 +15,39 @@ export type ProductForm =
   | "hanging" // garment on a rail
   | "shoebox";
 
+export interface ProductVariant {
+  id: string;
+  /** Size, colourway, or "Default Title" for single-variant products. */
+  title: string;
+  available: boolean;
+  price?: number;
+}
+
 export interface Product {
   id: string;
-  /** Shopify variant GID or numeric id. Used to build the checkout permalink. */
+  /** Shopify variant id of the default variant. Drives the checkout permalink. */
   variantId: string;
   title: string;
   price: number;
+  /** Shopify's compare-at price, when the product is on offer. */
+  compareAtPrice?: number;
   currency: string;
   description: string;
   collection: string;
-  /** Shopify CDN url. When absent we generate a label texture on canvas. */
+  /** Shopify CDN url. Shown in the fitting room and on the product card. */
   image?: string;
-  /** Fallback wrapper colour for the generated label. */
+  /**
+   * The product's own colour. Tints the generic silhouette on the fixture, and
+   * backs the generated label when a product has no usable image.
+   */
   labelColor?: string;
   labelInk?: string;
   /** Small line printed under the title on the generated label. */
   labelNote?: string;
   form?: ProductForm;
   available?: boolean;
+  /** Sizes. Empty or single-entry for products that do not vary. */
+  variants?: ProductVariant[];
 }
 
 export interface Collection {
@@ -73,6 +88,23 @@ export interface AisleSpec {
   facings: number;
 }
 
+/** How a collection is merchandised. Chosen per collection from its products. */
+export type FixtureKind = "gondola" | "rail";
+
+/** A hanging rail run, in metres. */
+export interface RailSpec {
+  length: number;
+  depth: number;
+  spacing: number;
+  /** Height of the steel bar the garments hang from. */
+  barHeight: number;
+  /** Centre-to-centre gap between garments along the rail. */
+  garmentPitch: number;
+  /** Low table under the rail carrying folded stacks. */
+  plinthHeight: number;
+  plinthDepth: number;
+}
+
 export interface Palette {
   floor: string;
   floorAccent: string;
@@ -89,6 +121,9 @@ export interface Palette {
   accent: string;
   signageInk: string;
   fog: string;
+  /** Tube lighting. Falls back to the accent when a template omits them. */
+  neonA?: string;
+  neonB?: string;
 }
 
 export interface StoreTemplate {
@@ -97,6 +132,12 @@ export interface StoreTemplate {
   description: string;
   palette: Palette;
   aisle: AisleSpec;
+  /** Default merchandising for this template. Defaults to shelving. */
+  fixture?: FixtureKind;
+  /** Required when fixture is "rail". */
+  rail?: RailSpec;
+  /** Planar reflections on the floor. Costs a render pass; worth it in the dark. */
+  reflectiveFloor?: boolean;
   defaultForm: ProductForm;
   /** Per-product override, so one template can mix bottles and boxes. */
   formFor?: (p: Product) => ProductForm;
@@ -111,6 +152,8 @@ export interface GondolaSpec {
   zEnd: number;
   depth: number;
   collection: Collection;
+  /** Which fixture this run is built as. */
+  kind: FixtureKind;
 }
 
 /** One resolved product position on a shelf. */

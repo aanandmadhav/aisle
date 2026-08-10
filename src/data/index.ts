@@ -1,4 +1,5 @@
 import type { StoreData } from "@/types";
+import { playerOne } from "./player-one";
 import { demoChocolate } from "./demo-chocolate";
 import { demoSkincare } from "./demo-skincare";
 
@@ -9,6 +10,7 @@ import { demoSkincare } from "./demo-skincare";
  * returns the identical StoreData shape. Nothing downstream changes.
  */
 export const stores: Record<string, StoreData> = {
+  [playerOne.handle]: playerOne,
   [demoChocolate.handle]: demoChocolate,
   [demoSkincare.handle]: demoSkincare,
 };

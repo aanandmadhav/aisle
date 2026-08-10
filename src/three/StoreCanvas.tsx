@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { AdaptiveDpr, ContactShadows } from "@react-three/drei";
+import { Bloom, EffectComposer } from "@react-three/postprocessing";
 import * as THREE from "three";
 import type { StoreData } from "@/types";
 import { getTemplate } from "@/templates";
@@ -16,9 +17,11 @@ import {
 } from "./layout";
 import { Room } from "./Room";
 import { Gondola } from "./Gondola";
-import { ShelfProducts } from "./ShelfProducts";
-import { Player, type LookRef } from "./Player";
-import { beginPointer, movePointer, pointer, wasTap } from "./input";
+import { Rail } from "./Rail";
+import { Merchandise } from "./Merchandise";
+import { CAM_BACK, CAM_UP, CartPlayer } from "./CartPlayer";
+import { CartLoad } from "./CartLoad";
+import { beginPointer, movePointer, pointer, wasTap, type LookRef } from "./input";
 import { useShop } from "@/state/useShop";
 
 const PITCH_LIMIT = 1.05;
@@ -41,7 +44,18 @@ export function StoreCanvas({ store }: { store: StoreData }) {
     [room, gondolas, portrait]
   );
 
-  const look = useRef<LookRef>({ yaw: pose.yaw, pitch: pose.pitch });
+  // Start the camera where the follow spring would settle, so the store
+  // opens on a composed frame instead of swooping out from inside the cart.
+  const startCamera = useMemo<[number, number, number]>(
+    () => [
+      pose.position.x + Math.sin(pose.yaw) * CAM_BACK,
+      CAM_UP,
+      pose.position.z + Math.cos(pose.yaw) * CAM_BACK,
+    ],
+    [pose]
+  );
+
+  const look = useRef<LookRef>({ yaw: 0, pitch: pose.pitch });
   const moveTarget = useRef<THREE.Vector3 | null>(null);
   const keys = useRef<Set<string>>(new Set());
   const isDown = useRef(false);
@@ -154,7 +168,7 @@ export function StoreCanvas({ store }: { store: StoreData }) {
         performance={{ min: 0.55 }}
         resize={{ scroll: false, debounce: { scroll: 0, resize: 0 } }}
         gl={{ antialias: true, powerPreference: "high-performance" }}
-        camera={{ fov: 62, near: 0.05, far: 70, position: pose.position.toArray() }}
+        camera={{ fov: 62, near: 0.05, far: 70, position: startCamera }}
         onCreated={(state) => {
           if (process.env.NODE_ENV !== "production") {
             (window as unknown as { __aisle?: unknown }).__aisle = state;
@@ -178,32 +192,49 @@ export function StoreCanvas({ store }: { store: StoreData }) {
           onFloorPointerUp={onFloorPointerUp}
         />
 
-        {gondolas.map((g) => (
-          <Gondola key={g.index} spec={g} template={template} />
-        ))}
+        {gondolas.map((g) =>
+          g.kind === "rail" && template.rail ? (
+            <Rail key={g.index} spec={g} template={template} />
+          ) : (
+            <Gondola key={g.index} spec={g} template={template} />
+          )
+        )}
 
-        <ShelfProducts slots={slots} template={template} />
+        <Merchandise slots={slots} template={template} />
 
-        <ContactShadows
-          position={[0, 0.012, 0]}
-          scale={Math.max(room.maxX - room.minX, room.maxZ - room.minZ) * 1.1}
-          resolution={512}
-          blur={2.4}
-          opacity={0.38}
-          far={2.6}
-        />
+        {/* A reflective floor already grounds everything; doubling up muddies it. */}
+        {!template.reflectiveFloor && (
+          <ContactShadows
+            position={[0, 0.012, 0]}
+            scale={Math.max(room.maxX - room.minX, room.maxZ - room.minZ) * 1.1}
+            resolution={512}
+            blur={2.4}
+            opacity={0.38}
+            far={2.6}
+          />
+        )}
 
+        <CartLoad />
         <AdaptiveFov />
         <SceneProbe />
         <MoveMarker moveTarget={moveTarget} color={template.palette.accent} />
-        <Player
+        <CartPlayer
           look={look}
           moveTarget={moveTarget}
           keys={keys}
           clamp={clamp}
           spawn={pose.position}
+          heading={pose.yaw}
+          template={template}
         />
         <AdaptiveDpr pixelated={false} />
+
+        {/* Only the emissive tubes exceed a luminance of 1, so nothing else blooms. */}
+        {template.reflectiveFloor && (
+          <EffectComposer enableNormalPass={false}>
+            <Bloom luminanceThreshold={1} luminanceSmoothing={0.35} intensity={0.85} mipmapBlur />
+          </EffectComposer>
+        )}
       </Canvas>
     </div>
   );
@@ -231,7 +262,9 @@ function AdaptiveFov() {
     const vertical = THREE.MathUtils.radToDeg(
       2 * Math.atan(Math.tan(halfH) / aspect)
     );
-    camera.fov = THREE.MathUtils.clamp(vertical, MIN_VERTICAL_FOV, MAX_VERTICAL_FOV);
+    const base = THREE.MathUtils.clamp(vertical, MIN_VERTICAL_FOV, MAX_VERTICAL_FOV);
+    camera.userData.baseFov = base;
+    camera.fov = base;
     camera.updateProjectionMatrix();
   }, [camera, width, height]);
 

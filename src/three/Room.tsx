@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import { MeshReflectorMaterial } from "@react-three/drei";
 import type { GondolaSpec, StoreTemplate } from "@/types";
 import { CEILING_HEIGHT, type RoomBounds } from "./layout";
 import { getSignTexture } from "./textures";
@@ -14,11 +15,13 @@ interface Props {
 }
 
 /**
- * Shell of the store: floor, four walls, ceiling, light strips and the
- * entrance sign. Everything is a scaled box, so there is nothing to download.
+ * Shell of the store: floor, walls, ceiling, tube lighting and signage.
+ * Everything is a scaled box, so there is nothing to download.
  */
 export function Room({ template, room, gondolas, storeName, onFloorPointerUp }: Props) {
   const p = template.palette;
+  const neonA = p.neonA ?? "#fff6e8";
+  const neonB = p.neonB ?? "#fff6e8";
   const width = room.maxX - room.minX;
   const depth = room.maxZ - room.minZ;
   const cx = (room.minX + room.maxX) / 2;
@@ -29,12 +32,12 @@ export function Room({ template, room, gondolas, storeName, onFloorPointerUp }: 
     [storeName, p.accent, p.signageInk]
   );
 
-  // One glowing strip down the middle of each walkway.
-  const strips = useMemo(() => {
+  // One tube down the middle of each walkway.
+  const walkways = useMemo(() => {
     const xs: number[] = [];
     for (let i = 0; i <= gondolas.length; i++) {
-      const left = gondolas[i - 1]?.x ?? room.minX + 0.9;
-      const right = gondolas[i]?.x ?? room.maxX - 0.9;
+      const left = gondolas[i - 1]?.x ?? room.minX + 1.1;
+      const right = gondolas[i]?.x ?? room.maxX - 1.1;
       xs.push((left + right) / 2);
     }
     return xs;
@@ -45,62 +48,94 @@ export function Room({ template, room, gondolas, storeName, onFloorPointerUp }: 
       <mesh
         rotation={[-Math.PI / 2, 0, 0]}
         position={[cx, 0, cz]}
-        receiveShadow
-        onPointerUp={(e) => {
-          onFloorPointerUp([e.point.x, e.point.y, e.point.z]);
-        }}
+        onPointerUp={(e) => onFloorPointerUp([e.point.x, e.point.y, e.point.z])}
       >
         <planeGeometry args={[width, depth]} />
-        <meshStandardMaterial color={p.floor} roughness={0.92} metalness={0} />
+        {template.reflectiveFloor ? (
+          <MeshReflectorMaterial
+            color={p.floor}
+            resolution={512}
+            mixBlur={1.1}
+            mixStrength={26}
+            blur={[380, 90]}
+            mirror={0.55}
+            depthScale={0.9}
+            minDepthThreshold={0.3}
+            maxDepthThreshold={1.2}
+            roughness={0.72}
+            metalness={0.4}
+          />
+        ) : (
+          <meshStandardMaterial color={p.floor} roughness={0.92} />
+        )}
       </mesh>
-
-      {/* Runner down each walkway, so the eye reads a path. */}
-      {strips.map((x, i) => (
-        <mesh key={`runner-${i}`} rotation={[-Math.PI / 2, 0, 0]} position={[x, 0.004, cz]}>
-          <planeGeometry args={[1.9, depth - 1.2]} />
-          <meshStandardMaterial color={p.floorAccent} roughness={0.95} />
-        </mesh>
-      ))}
 
       <mesh rotation={[Math.PI / 2, 0, 0]} position={[cx, CEILING_HEIGHT, cz]}>
         <planeGeometry args={[width, depth]} />
         <meshStandardMaterial color={p.ceiling} roughness={1} />
       </mesh>
 
-      {strips.map((x, i) => (
-        <mesh key={`strip-${i}`} position={[x, CEILING_HEIGHT - 0.06, cz]}>
-          <boxGeometry args={[0.34, 0.05, depth - 2.4]} />
-          <meshStandardMaterial
-            color="#ffffff"
-            emissive="#fff6e8"
-            emissiveIntensity={1.4}
-            toneMapped={false}
-          />
-        </mesh>
-      ))}
+      {/* Tube lighting. In the dark templates this is most of the light. */}
+      {walkways.map((x, i) => {
+        const colour = i % 2 === 0 ? neonA : neonB;
+        return (
+          <group key={`tube-${i}`}>
+            <mesh position={[x, CEILING_HEIGHT - 0.08, cz]}>
+              <boxGeometry args={[0.16, 0.05, depth - 2.6]} />
+              <meshStandardMaterial
+                color={colour}
+                emissive={colour}
+                emissiveIntensity={4.2}
+                toneMapped={false}
+              />
+            </mesh>
+            {/* A soft pool of light under each tube, so the floor is not flat. */}
+            <pointLight
+              position={[x, CEILING_HEIGHT - 0.5, cz]}
+              color={colour}
+              intensity={template.reflectiveFloor ? 26 : 8}
+              distance={16}
+              decay={2}
+            />
+          </group>
+        );
+      })}
 
       <Wall position={[cx, CEILING_HEIGHT / 2, room.minZ]} args={[width, CEILING_HEIGHT, 0.12]} color={p.wall} />
       <Wall position={[cx, CEILING_HEIGHT / 2, room.maxZ]} args={[width, CEILING_HEIGHT, 0.12]} color={p.wall} />
       <Wall position={[room.minX, CEILING_HEIGHT / 2, cz]} args={[0.12, CEILING_HEIGHT, depth]} color={p.wall} />
       <Wall position={[room.maxX, CEILING_HEIGHT / 2, cz]} args={[0.12, CEILING_HEIGHT, depth]} color={p.wall} />
 
-      {/* Store name on the far wall, facing the entrance. */}
-      <mesh position={[cx, 3.12, room.minZ + 0.08]}>
-        <planeGeometry args={[Math.min(width * 0.42, 4.4), Math.min(width * 0.42, 4.4) * 0.156]} />
-        <meshBasicMaterial map={sign} toneMapped={false} />
-      </mesh>
-
-      {/* Checkout counter by the entrance. */}
-      <group position={[room.maxX - 2.2, 0, room.maxZ - 2.4]}>
+      {/*
+        Checkout counter, with the brand sign above it on the entrance wall.
+        Putting the name on the far wall instead reads fine in plan and badly
+        in perspective: it collides with every aisle header down the room.
+      */}
+      <group position={[room.maxX - 2.4, 0, room.maxZ - 2.6]}>
         <mesh position={[0, 0.5, 0]} castShadow>
-          <boxGeometry args={[2.2, 1, 0.7]} />
-          <meshStandardMaterial color={p.accent} roughness={0.7} />
+          <boxGeometry args={[2.4, 1, 0.75]} />
+          <meshStandardMaterial color={p.shelf} roughness={0.55} metalness={0.2} />
         </mesh>
-        <mesh position={[0, 1.02, 0]}>
-          <boxGeometry args={[2.32, 0.06, 0.82]} />
-          <meshStandardMaterial color={p.shelf} roughness={0.5} />
+        <mesh position={[0, 1.03, 0]}>
+          <boxGeometry args={[2.52, 0.06, 0.87]} />
+          <meshStandardMaterial color={p.shelfFrame} roughness={0.4} metalness={0.6} />
         </mesh>
+        <mesh position={[0, 0.14, 0.39]}>
+          <boxGeometry args={[2.3, 0.03, 0.02]} />
+          <meshStandardMaterial
+            color={p.accent}
+            emissive={p.accent}
+            emissiveIntensity={3.2}
+            toneMapped={false}
+          />
+        </mesh>
+        <pointLight position={[0, 1.7, 0.5]} color={p.accent} intensity={9} distance={7} decay={2} />
       </group>
+
+      <mesh position={[room.maxX - 2.4, 2.35, room.maxZ - 0.09]} rotation={[0, Math.PI, 0]}>
+        <planeGeometry args={[3.4, 3.4 * 0.156]} />
+        <meshBasicMaterial map={sign} toneMapped={false} transparent />
+      </mesh>
     </group>
   );
 }
