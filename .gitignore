@@ -9,3 +9,5 @@ next-env.d.ts
 
 # Local pledge capture (dev only). Anchored, or it swallows src/data too.
 /data/
+.vercel
+.env*
