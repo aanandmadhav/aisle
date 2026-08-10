@@ -63,17 +63,15 @@ export interface BrandTextureOptions {
    * wastes most of a counter face.
    */
   crop?: { y: number; h: number };
-  /** Tile the mark horizontally, for a frieze across a whole wall. */
-  repeatX?: number;
 }
 
 export function getBrandTexture(
   url: string,
-  { tint, crop, repeatX = 1 }: BrandTextureOptions = {}
+  { tint, crop }: BrandTextureOptions = {}
 ): THREE.Texture {
   const key = `brand:${url}:${tint ?? "as-is"}:${
     crop ? `${crop.y}-${crop.h}` : "full"
-  }:x${repeatX}`;
+  }`;
   const hit = cache.get(key);
   if (hit) return hit;
 
@@ -85,10 +83,6 @@ export function getBrandTexture(
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
-  if (repeatX !== 1) {
-    texture.wrapS = THREE.RepeatWrapping;
-    texture.repeat.set(repeatX, 1);
-  }
 
   const image = new Image();
   image.crossOrigin = "anonymous";

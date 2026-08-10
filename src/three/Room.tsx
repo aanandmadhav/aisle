@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { MeshReflectorMaterial } from "@react-three/drei";
 import type { GondolaSpec, StoreBranding, StoreTemplate } from "@/types";
 import { CEILING_HEIGHT, COUNTER, counterPose, type RoomBounds } from "./layout";
@@ -17,8 +17,30 @@ interface Props {
   onFloorPointerUp: (point: [number, number, number]) => void;
 }
 
-/** The band of a square logo file the wordmark actually occupies. */
-const LOGO_BAND = { y: 0.3, h: 0.4 };
+/**
+ * Reads a logo's own proportions rather than assuming them.
+ *
+ * Logo files arrive at every shape there is, and guessing the aspect is how
+ * you end up stretching somebody's wordmark across their own shop wall. The
+ * browser has the file cached by the time three asks for it, so this costs
+ * nothing.
+ */
+function useImageAspect(url: string | undefined, fallback = 3) {
+  const [aspect, setAspect] = useState(fallback);
+  useEffect(() => {
+    if (!url) return;
+    let live = true;
+    const image = new Image();
+    image.onload = () => {
+      if (live && image.height) setAspect(image.width / image.height);
+    };
+    image.src = url;
+    return () => {
+      live = false;
+    };
+  }, [url]);
+  return aspect;
+}
 
 /**
  * Shell of the store: floor, walls, ceiling, tube lighting and signage.
@@ -50,35 +72,26 @@ export function Room({
   // Merchant logos arrive as black artwork on transparency and half the
   // templates are night-time rooms, so the mark is painted through its own
   // alpha rather than asking for a second export.
-  const inkOnWall = dark ? "#ffffff" : "#14161c";
-  // The frieze is architecture, not signage. At full white it outshines the
-  // neon it is supposed to sit behind, and bloom turns it into a smear.
-  const inkOnFrieze = dark ? "#93a0b5" : "#2a2e38";
-  // One mark per walkway, near enough. A single centred logo is invisible from
-  // every aisle but the middle one, because the first rail is in the way.
-  const friezeTiles = Math.max(3, Math.round(width / 3.2));
-  const logoWall = useMemo(
+  const logo = useMemo(
     () =>
       branding?.logo
-        ? getBrandTexture(branding.logo, {
-            tint: inkOnFrieze,
-            crop: LOGO_BAND,
-            repeatX: friezeTiles,
-          })
+        ? getBrandTexture(branding.logo, { tint: branding.logoTint })
         : null,
-    [branding?.logo, inkOnFrieze, friezeTiles]
+    [branding?.logo, branding?.logoTint]
   );
-  const logoCounter = useMemo(
-    () =>
-      branding?.logo
-        ? getBrandTexture(branding.logo, { tint: inkOnWall, crop: LOGO_BAND })
-        : null,
-    [branding?.logo, inkOnWall]
-  );
+  const logoAspect = useImageAspect(branding?.logo);
   const art = useMemo(
     () => (branding?.wallArt ?? []).slice(0, 4).map((url) => getBrandTexture(url)),
     [branding?.wallArt]
   );
+
+  // Wide enough that every walkway ends on part of the mark, which is what a
+  // shop does with a wall. One small centred logo is hidden behind the first
+  // rail from everywhere except the middle aisle.
+  // Capped by height, not width, or a square logo grows through the ceiling.
+  const wallLogoWidth = Math.min(width * 0.5, 2.3 * logoAspect);
+  const wallLogoHeight = wallLogoWidth / logoAspect;
+  const counterLogoWidth = COUNTER.width * 0.86;
 
   const counter = useMemo(() => counterPose(room), [room]);
 
@@ -181,22 +194,17 @@ export function Room({
         the whole walk in. Emissive rather than lit, so it reads at the far end
         of a dark room without adding a light the floor has to reflect.
       */}
-      {logoWall && (
-        <group position={[cx, 2.55, room.minZ + 0.08]}>
-          {/*
-            A frieze rather than one centred mark. Hung once in the middle it
-            reads beautifully in plan and is behind a rail from every walkway a
-            shopper actually stands in. Repeated, every aisle ends on the brand.
-          */}
+      {logo && (
+        <group position={[cx, 2.05, room.minZ + 0.08]}>
           <mesh>
-            <planeGeometry args={[width, (width / friezeTiles) * LOGO_BAND.h]} />
-            <meshBasicMaterial map={logoWall} transparent toneMapped={false} fog={false} />
+            <planeGeometry args={[wallLogoWidth, wallLogoHeight]} />
+            <meshBasicMaterial map={logo} transparent toneMapped={false} fog={false} />
           </mesh>
           <pointLight
-            position={[0, -0.4, 1.4]}
+            position={[0, -0.2, 1.6]}
             color={p.neonB ?? p.accent}
             intensity={dark ? 14 : 4}
-            distance={13}
+            distance={14}
             decay={2}
           />
         </group>
@@ -241,10 +249,10 @@ export function Room({
         </mesh>
 
         {/* Branding across the face the shopper walks up to. */}
-        {logoCounter && (
-          <mesh position={[0, 0.58, -COUNTER.depth / 2 - 0.01]} rotation={[0, Math.PI, 0]}>
-            <planeGeometry args={[2.05, 0.82]} />
-            <meshBasicMaterial map={logoCounter} transparent toneMapped={false} />
+        {logo && (
+          <mesh position={[0, 0.56, -COUNTER.depth / 2 - 0.01]} rotation={[0, Math.PI, 0]}>
+            <planeGeometry args={[counterLogoWidth, counterLogoWidth / logoAspect]} />
+            <meshBasicMaterial map={logo} transparent toneMapped={false} />
           </mesh>
         )}
 

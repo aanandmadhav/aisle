@@ -10,6 +10,7 @@ import type { StoreBranding } from "@/types";
  */
 export const branding: Record<string, StoreBranding> = {
   "player-one": {
+    // Finished sticker artwork, so it is hung exactly as supplied. No tint.
     logo: "/brand/player-one/logo.png",
     wallArt: [],
   },

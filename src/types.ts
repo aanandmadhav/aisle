@@ -61,8 +61,14 @@ export interface Collection {
  * still opens, which is the point of the whole product.
  */
 export interface StoreBranding {
-  /** Wordmark or mark. Black on transparency is fine, it gets tinted. */
+  /** Wordmark or mark, cropped tight. Hung as supplied unless a tint is set. */
   logo?: string;
+  /**
+   * Recolour the logo through its own alpha. Only for bare single-colour
+   * artwork that would disappear against a dark room. Finished artwork with
+   * its own background must be left alone.
+   */
+  logoTint?: string;
   /** Panels for the side walls, hung in order. Artwork, not logos. */
   wallArt?: string[];
 }
