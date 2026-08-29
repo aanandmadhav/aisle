@@ -11,6 +11,8 @@ export type ProductForm =
   | "can"
   | "pouch"
   | "jar"
+  | "tin" // short wide cylinder: tins, tubs, candles
+  | "cake" // a boxed cake or patisserie item, sold as a printed carton
   | "folded" // folded apparel on a shelf
   | "hanging" // garment on a rail
   | "shoebox";

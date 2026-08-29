@@ -25,10 +25,14 @@ export const FORM_DIMS: Record<ProductForm, FormSpec> = {
   pouch: { shape: "box", w: 0.17, h: 0.24, d: 0.07, labelW: 0.15, labelH: 0.2, labelY: -0.01 },
   folded: { shape: "box", w: 0.3, h: 0.055, d: 0.24, labelW: 0.27, labelH: 0.04, labelY: 0 },
   shoebox: { shape: "box", w: 0.32, h: 0.18, d: 0.22, labelW: 0.29, labelH: 0.15, labelY: 0 },
+  // A boxed cake is wider than it is tall and the photo is printed across the
+  // whole carton front, which is exactly how a patisserie merchandises online.
+  cake: { shape: "box", w: 0.25, h: 0.17, d: 0.2, labelW: 0.225, labelH: 0.145, labelY: 0 },
   hanging: { shape: "box", w: 0.48, h: 0.62, d: 0.05, labelW: 0.2, labelH: 0.24, labelY: 0.02 },
   bottle: { shape: "cyl", w: 0.09, h: 0.28, d: 0.09, labelW: 0.085, labelH: 0.16, labelY: -0.02 },
   jar: { shape: "cyl", w: 0.11, h: 0.13, d: 0.11, labelW: 0.1, labelH: 0.09, labelY: 0 },
   can: { shape: "cyl", w: 0.07, h: 0.12, d: 0.07, labelW: 0.065, labelH: 0.09, labelY: 0 },
+  tin: { shape: "cyl", w: 0.13, h: 0.15, d: 0.13, labelW: 0.115, labelH: 0.105, labelY: 0 },
 };
 
 /** How far in front of the item body the label quad sits. */

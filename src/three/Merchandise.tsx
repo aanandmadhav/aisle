@@ -331,7 +331,13 @@ function Labels({ product, slots }: { product: Product; slots: Slot[] }) {
   const hovered = useRef(-1);
   const select = useShop((s) => s.select);
   const hover = useShop((s) => s.hover);
-  const texture = useMemo(() => getLabelTexture(product), [product]);
+  // The label quad is a different shape on a cake carton than on a tall box,
+  // and the artwork is drawn to fit rather than stretched to fit.
+  const dims = FORM_DIMS[slots[0]?.form ?? "box"];
+  const texture = useMemo(
+    () => getLabelTexture(product, dims.labelW / dims.labelH),
+    [product, dims.labelW, dims.labelH]
+  );
 
   useLayoutEffect(() => {
     const mesh = ref.current;

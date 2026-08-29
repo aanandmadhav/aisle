@@ -59,6 +59,12 @@ export default function Home() {
         </span>
         <nav className="flex items-center gap-5">
           <Link
+            href="/build"
+            className="text-[13px] text-white/45 transition-colors hover:text-white"
+          >
+            Build yours
+          </Link>
+          <Link
             href="/demos"
             className="text-[13px] text-white/45 transition-colors hover:text-white"
           >
@@ -87,9 +93,15 @@ export default function Home() {
           store builds itself. You do no 3D work at all.
         </p>
         <div className="mt-8 flex flex-wrap items-center gap-3">
+          <Link
+            href="/build"
+            className="rounded-full bg-[#ff2e6e] px-7 py-3.5 text-[14px] font-semibold text-white transition-transform active:scale-[0.98]"
+          >
+            Build your store now
+          </Link>
           <a
             href="#demo"
-            className="rounded-full bg-[#ff2e6e] px-7 py-3.5 text-[14px] font-semibold text-white transition-transform active:scale-[0.98]"
+            className="rounded-full border border-white/15 px-7 py-3.5 text-[14px] font-medium text-white/80 transition-colors hover:border-white/40 hover:text-white"
           >
             Walk into a live store
           </a>

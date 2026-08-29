@@ -17,9 +17,16 @@ import { useStoreMusic } from "@/audio/useStoreMusic";
  * panel and HUD are ordinary DOM on top of it, which is why they stay
  * accessible, styleable and fast on a phone.
  */
-export function StoreExperience({ store }: { store: StoreData }) {
+export function StoreExperience({
+  store,
+  autoEnter = false,
+}: {
+  store: StoreData;
+  /** The builder already showed a door, so it does not want a second one. */
+  autoEnter?: boolean;
+}) {
   const template = useMemo(() => getTemplate(store.templateId), [store.templateId]);
-  const [entered, setEntered] = useState(false);
+  const [entered, setEntered] = useState(autoEnter);
   const [canRender, setCanRender] = useState(false);
   const clear = useShop((s) => s.clear);
   const { muted, toggleMute } = useStoreMusic(template.id, entered);

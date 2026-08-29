@@ -12,34 +12,108 @@ import type { Product } from "@/types";
 
 const cache = new Map<string, THREE.Texture>();
 
-/** Ask Shopify's CDN for a small image. Cuts a 2MB hero down to ~20KB. */
-export function shelfImageUrl(url: string, px = 320): string {
-  if (!url.includes("cdn.shopify.com")) return url;
-  const [base, query] = url.split("?");
-  const params = new URLSearchParams(query);
-  params.set("width", String(px));
-  return `${base}?${params.toString()}`;
+/**
+ * A shelf-sized, CORS-safe url for a product photo.
+ *
+ * Shopify's CDN resizes on request and answers every origin, so those load
+ * straight into WebGL: no bandwidth of ours, no proxy hop, and a 2MB hero cut
+ * to about 20KB. Every other host is relayed, because a photo served without
+ * a CORS header uploads as a black texture and there is no way to detect that
+ * before it has already happened.
+ */
+export function shelfImageUrl(url: string, px = 256): string {
+  if (url.includes("cdn.shopify.com")) {
+    const [base, query] = url.split("?");
+    const params = new URLSearchParams(query);
+    params.set("width", String(px));
+    return `${base}?${params.toString()}`;
+  }
+  if (/^https:\/\//.test(url)) return `/api/img?u=${encodeURIComponent(url)}`;
+  return url;
 }
 
-export function getLabelTexture(product: Product): THREE.Texture {
-  const key = product.id;
+/**
+ * The face of a product on the shelf.
+ *
+ * Never the raw photo stretched onto the label quad: a square Shopify photo on
+ * a tall box front distorts, and hundreds of white-background cutouts side by
+ * side read as a smear. The photo is cropped to the label's own aspect and
+ * framed in the product's colour, so an arbitrary catalogue arrives looking
+ * like packaging rather than like a contact sheet.
+ */
+export function getLabelTexture(product: Product, aspect = 0.62): THREE.Texture {
+  const key = `${product.id}:${aspect.toFixed(2)}`;
   const hit = cache.get(key);
   if (hit) return hit;
 
   const texture = product.image
-    ? loadImageTexture(shelfImageUrl(product.image))
-    : drawWrapperTexture(product);
+    ? drawPackTexture(product, aspect)
+    : drawWrapperTexture(product, aspect);
 
   cache.set(key, texture);
   return texture;
 }
 
-function loadImageTexture(url: string): THREE.Texture {
-  const loader = new THREE.TextureLoader();
-  loader.setCrossOrigin("anonymous");
-  const texture = loader.load(url);
+/**
+ * Short side of a pack label, in pixels.
+ *
+ * A shelf label covers about sixty screen pixels from the walkway, so this is
+ * already generous. It is small because it is multiplied by the catalogue: at
+ * 512 a three-hundred product store allocated hundreds of megabytes of texture
+ * and lost the WebGL context outright. Raise it only with that in mind.
+ */
+const LABEL_PX = 176;
+
+function drawPackTexture(product: Product, aspect: number): THREE.Texture {
+  const H = aspect >= 1 ? Math.round(LABEL_PX / aspect) : LABEL_PX;
+  const W = Math.max(96, Math.round(H * aspect));
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d")!;
+
+  const border = product.labelColor ?? "#4a3529";
+  ctx.fillStyle = border;
+  ctx.fillRect(0, 0, W, H);
+
+  const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
+
+  const image = new Image();
+  image.crossOrigin = "anonymous";
+  image.onload = () => {
+    const pad = Math.round(Math.min(W, H) * 0.055);
+    const bw = W - pad * 2;
+    const bh = H - pad * 2;
+
+    // Cover, not contain. A letterboxed photo leaves dead bands that make the
+    // whole shelf look like a slideshow.
+    const scale = Math.max(bw / image.width, bh / image.height);
+    const dw = image.width * scale;
+    const dh = image.height * scale;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(pad, pad, bw, bh);
+    ctx.clip();
+    ctx.drawImage(image, pad + (bw - dw) / 2, pad + (bh - dh) / 2, dw, dh);
+    ctx.restore();
+
+    // Hairline, so two pale packs side by side still read as two packs.
+    ctx.strokeStyle = "rgba(0,0,0,0.22)";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(pad + 1, pad + 1, bw - 2, bh - 2);
+
+    texture.needsUpdate = true;
+  };
+  image.onerror = () => {
+    // A dead image url must not leave a flat colour block on the shelf.
+    const fallback = drawWrapperCanvas(product, W, H);
+    ctx.drawImage(fallback, 0, 0);
+    texture.needsUpdate = true;
+  };
+  image.src = shelfImageUrl(product.image!);
+
   return texture;
 }
 
@@ -110,9 +184,17 @@ export function getBrandTexture(
   return texture;
 }
 
-function drawWrapperTexture(product: Product): THREE.Texture {
-  const W = 256;
-  const H = 448;
+/**
+ * The wrapper a product gets when it has no usable photo.
+ *
+ * Drawn rather than downloaded, so a catalogue with missing images still fills
+ * a shelf with things that look like products instead of grey blanks.
+ */
+function drawWrapperCanvas(
+  product: Product,
+  W: number,
+  H: number
+): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   canvas.width = W;
   canvas.height = H;
@@ -120,6 +202,9 @@ function drawWrapperTexture(product: Product): THREE.Texture {
 
   const bg = product.labelColor ?? "#4a3529";
   const ink = product.labelInk ?? "#f6efe6";
+  // Every measurement is a fraction of the card, so one drawing works on a
+  // tall box front and on a wide cake carton alike.
+  const u = Math.min(W, H);
 
   const grad = ctx.createLinearGradient(0, 0, 0, H);
   grad.addColorStop(0, lighten(bg, 0.14));
@@ -128,35 +213,40 @@ function drawWrapperTexture(product: Product): THREE.Texture {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, W, H);
 
-  // Hairline frame.
   ctx.strokeStyle = withAlpha(ink, 0.28);
-  ctx.lineWidth = 3;
-  ctx.strokeRect(16, 16, W - 32, H - 32);
+  ctx.lineWidth = Math.max(2, u * 0.012);
+  ctx.strokeRect(u * 0.06, u * 0.06, W - u * 0.12, H - u * 0.12);
 
   ctx.textAlign = "center";
   ctx.fillStyle = withAlpha(ink, 0.72);
-  ctx.font = "600 19px 'Helvetica Neue', Arial, sans-serif";
-  ctx.fillText(spaced(product.collection.toUpperCase()), W / 2, 74);
+  ctx.font = `600 ${Math.round(u * 0.075)}px 'Helvetica Neue', Arial, sans-serif`;
+  ctx.fillText(spaced(product.collection.toUpperCase()), W / 2, H * 0.17);
 
   ctx.fillStyle = ink;
-  const lines = wrap(ctx, product.title.toUpperCase(), W - 76, "700 40px 'Helvetica Neue', Arial, sans-serif");
-  const startY = H / 2 - ((lines.length - 1) * 46) / 2 - 8;
-  lines.forEach((line, i) => ctx.fillText(line, W / 2, startY + i * 46));
-
-  ctx.strokeStyle = withAlpha(ink, 0.5);
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(W / 2 - 34, H - 128);
-  ctx.lineTo(W / 2 + 34, H - 128);
-  ctx.stroke();
+  const titleSize = Math.round(u * 0.155);
+  const lines = wrap(
+    ctx,
+    product.title.toUpperCase(),
+    W - u * 0.3,
+    `700 ${titleSize}px 'Helvetica Neue', Arial, sans-serif`
+  );
+  const step = titleSize * 1.15;
+  const startY = H / 2 - ((lines.length - 1) * step) / 2;
+  lines.forEach((line, i) => ctx.fillText(line, W / 2, startY + i * step));
 
   if (product.labelNote) {
     ctx.fillStyle = withAlpha(ink, 0.85);
-    ctx.font = "600 21px 'Helvetica Neue', Arial, sans-serif";
-    ctx.fillText(spaced(product.labelNote.toUpperCase()), W / 2, H - 92);
+    ctx.font = `600 ${Math.round(u * 0.08)}px 'Helvetica Neue', Arial, sans-serif`;
+    ctx.fillText(spaced(product.labelNote.toUpperCase()), W / 2, H * 0.87);
   }
 
-  const texture = new THREE.CanvasTexture(canvas);
+  return canvas;
+}
+
+function drawWrapperTexture(product: Product, aspect: number): THREE.Texture {
+  const H = aspect >= 1 ? Math.round(LABEL_PX / aspect) : LABEL_PX;
+  const W = Math.max(96, Math.round(H * aspect));
+  const texture = new THREE.CanvasTexture(drawWrapperCanvas(product, W, H));
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
   return texture;
