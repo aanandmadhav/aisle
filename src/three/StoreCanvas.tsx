@@ -27,6 +27,7 @@ import { FocusGarment } from "./FocusGarment";
 import { beginPointer, movePointer, pointer, wasTap } from "./input";
 import { held, normaliseKey, nudgeZoom, orbit, releaseAll, view } from "./controls";
 import { useShop } from "@/state/useShop";
+import { cartState, lastPick, queuePick } from "./cartState";
 
 /** Set once at module load; the Canvas only reads gl options on creation. */
 const CAPTURE_MODE =
@@ -185,6 +186,28 @@ export function StoreCanvas({ store }: { store: StoreData }) {
           if (process.env.NODE_ENV !== "production") {
             (window as unknown as { __aisle?: unknown }).__aisle = state;
           }
+          // Capture mode hands out the camera rig so a script can fly it on a
+          // fixed path. Dragging by hand gives uneven frames, and uneven frames
+          // are what make a screen recording look like a screen recording.
+          if (CAPTURE_MODE) {
+            // Filming handle. It hands out the same slot data and the same
+            // store actions a real tap uses, so a scripted shot runs the
+            // product's own code path rather than a mock of it.
+            (window as unknown as { __film?: unknown }).__film = {
+              view,
+              slots,
+              lastPick,
+              cartState,
+              shop: useShop,
+              queuePick,
+              // The same destination the floor tap sets, minus the tap gate.
+              moveTo: (x: number, z: number) => {
+                const target = new THREE.Vector3(x, 0, z);
+                clamp(target);
+                moveTarget.current = target;
+              },
+            };
+          }
         }}
       >
         <color attach="background" args={[template.palette.fog]} />
@@ -231,7 +254,7 @@ export function StoreCanvas({ store }: { store: StoreData }) {
           />
         )}
 
-        <CartLoad />
+        <CartLoad template={template} />
         <FocusGarment />
         <AdaptiveFov />
         <SceneProbe />

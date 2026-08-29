@@ -4,6 +4,7 @@ import type {
   FixtureKind,
   GondolaSpec,
   Product,
+  ProductForm,
   RailSegment,
   Slot,
   StoreTemplate,
@@ -17,6 +18,26 @@ export const FACING_REFERENCE_WIDTH = 0.22;
 export const SEGMENT_GAP = 0.44;
 /** Margin at each end of a rail so the runs are not jammed against the posts. */
 export const RAIL_MARGIN = 0.5;
+
+/**
+ * The silhouette a product is shown as, anywhere outside the shelf itself.
+ *
+ * The shelf resolves this inline while it is already walking the template, but
+ * the trolley needs the same answer for a product it is handed on its own. A
+ * garment form only survives in a room that actually has rails to hang it on.
+ */
+export function productForm(
+  template: StoreTemplate,
+  product: Product
+): ProductForm {
+  const chosen = template.formFor
+    ? template.formFor(product)
+    : product.form ?? template.defaultForm;
+  if ((chosen === "hanging" || chosen === "folded") && template.fixture !== "rail") {
+    return "box";
+  }
+  return chosen;
+}
 
 /** Sizes a product occupies on the rail. Single-variant goods take one slot. */
 export function sizeRun(product: Product) {

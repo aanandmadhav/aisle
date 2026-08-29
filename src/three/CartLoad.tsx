@@ -1,28 +1,41 @@
 "use client";
 
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import type { Product } from "@/types";
+import type { Product, ProductForm, StoreTemplate } from "@/types";
 import { CART, foldedGeometry, teeGeometry } from "./geometry";
+import { FORM_DIMS } from "./forms";
+import { productForm } from "./layout";
+import { getLabelTexture } from "./textures";
 import { cartState, pickQueue } from "./cartState";
 import { cartCount, useShop } from "@/state/useShop";
 
 const FLIGHT_SECONDS = 0.78;
 const MAX_FLIGHTS = 6;
 /**
- * Items visible in the basket before it stops stacking. Eight chunky garments
+ * Items visible in the basket before it stops stacking. Eight chunky goods
  * read as a full trolley from three metres back; eighteen small ones read as
  * grit in the bottom of the basket, which defeats the point.
  */
 const MAX_STACK = 8;
-const FOLDED_SCALE = 1.35;
-/** Garments per layer, laid front to back. */
-const PER_LAYER = 2;
-const LAYER_HEIGHT = 0.076;
+/** Items per layer, laid front to back. */
+const PER_LAYER = 3;
+const LAYER_HEIGHT = 0.13;
+
+/**
+ * Largest dimension of anything riding in the basket.
+ *
+ * Real shelf sizes are not used here. A cake jar is a third the size of a cake
+ * carton, and at true scale it disappears into the bottom of the trolley while
+ * the carton hangs over the side. Everything is normalised to roughly one
+ * handful, which is what a shopper reads as "a thing I picked up".
+ */
+const ITEM_SIZE = 0.24;
+/** The pick starts at shelf size and swells to basket size as it flies. */
+const FLIGHT_START_SCALE = 0.72;
 
 const dummy = new THREE.Object3D();
-const colour = new THREE.Color();
 const from = new THREE.Vector3();
 const to = new THREE.Vector3();
 const control = new THREE.Vector3();
@@ -30,56 +43,58 @@ const point = new THREE.Vector3();
 
 interface Flight {
   product: Product;
+  form: ProductForm;
   from: THREE.Vector3;
   /** Which basket slot it is heading for, so it lands where it will settle. */
   slot: number;
   t: number;
 }
 
+/** A body and the scale that gives it its normalised size. */
+interface Shape {
+  geometry: THREE.BufferGeometry;
+  scale: THREE.Vector3;
+  /** Height once scaled, so a stack can sit items on top of each other. */
+  height: number;
+  /** Garment silhouettes are already the right size and carry no photo. */
+  garment: boolean;
+}
+
 /**
  * The pick.
  *
- * A garment leaves the rail, arcs over to the trolley and settles into the
+ * A product leaves the shelf, arcs over to the trolley and settles into the
  * basket, which then carries it around the store. This is the moment the
  * shopper learns the place is real, so it gets a proper arc, a spin, and a
  * squash on landing rather than a fade.
+ *
+ * What flies is the product's own silhouette wearing its own photo. It used to
+ * be a t-shirt every time, left over from when the whole shop was a rail, so
+ * buying a cake jar sent a shirt into the basket.
  */
-export function CartLoad() {
+export function CartLoad({ template }: { template: StoreTemplate }) {
   const cart = useShop((s) => s.cart);
   const count = Math.min(cartCount(cart), MAX_STACK);
 
   const flights = useRef<Flight[]>([]);
   const pool = useRef<(THREE.Mesh | null)[]>([]);
-  const stack = useRef<THREE.InstancedMesh>(null);
+  const stack = useRef<(THREE.Mesh | null)[]>([]);
   /** Landing time per basket slot, for the squash on arrival. */
   const landedAt = useRef<number[]>([]);
   const clock = useRef(0);
 
-  const teeGeo = useMemo(() => teeGeometry(), []);
-  const foldedGeo = useMemo(() => foldedGeometry(), []);
+  const shapeFor = useShapes();
 
   /** Every item currently in the basket, flattened from the cart lines. */
   const contents = useMemo(() => {
     const out: Product[] = [];
     for (const line of cart) {
-      for (let i = 0; i < line.qty && out.length < MAX_STACK; i++) out.push(line.product);
+      for (let i = 0; i < line.qty && out.length < MAX_STACK; i++) {
+        out.push(line.product);
+      }
     }
     return out;
   }, [cart]);
-
-  useLayoutEffect(() => {
-    const mesh = stack.current;
-    if (!mesh) return;
-    mesh.instanceColor = new THREE.InstancedBufferAttribute(
-      new Float32Array(MAX_STACK * 3).fill(1),
-      3
-    );
-    contents.forEach((product, i) => {
-      colour.set(product.labelColor ?? "#6b7079");
-      mesh.setColorAt(i, colour);
-    });
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-  }, [contents]);
 
   useFrame((_, rawDelta) => {
     const delta = Math.min(rawDelta, 0.05);
@@ -91,16 +106,17 @@ export function CartLoad() {
       const slot = contents.length - 1 - flights.current.length;
       flights.current.push({
         product: pending.product,
+        form: productForm(template, pending.product),
         from: pending.from.clone(),
         slot: Math.max(0, slot),
-        // Stagger a multi-item add so three shirts land one after another
+        // Stagger a multi-item add so three jars land one after another
         // rather than as a single clump.
         t: -0.24 * flights.current.length,
       });
     }
     if (pickQueue.length > MAX_FLIGHTS) pickQueue.length = 0;
 
-    // ---- flying garments ----
+    // ---- items in flight ----
     for (let i = flights.current.length - 1; i >= 0; i--) {
       const flight = flights.current[i];
       const mesh = pool.current[i];
@@ -119,10 +135,11 @@ export function CartLoad() {
 
       if (!mesh) continue;
       const t = flight.t;
-      basketSlot(flight.slot, to);
+      const shape = shapeFor(flight.form);
+      basketSlot(flight.slot, shape.height, to);
       from.copy(flight.from);
-      // Lift the control point well above both ends so the garment sails
-      // rather than sliding across the floor.
+      // Lift the control point well above both ends so the pick sails rather
+      // than sliding across the floor.
       control.lerpVectors(from, to, 0.5);
       control.y = Math.max(from.y, to.y) + 0.85;
 
@@ -132,14 +149,12 @@ export function CartLoad() {
         .addScaledVector(control, 2 * (1 - t) * t)
         .addScaledVector(to, t * t);
 
+      dress(mesh, shape, flight.product);
       mesh.visible = true;
       mesh.position.copy(point);
       mesh.rotation.set(t * 1.6, cartState.heading + t * 3.4, Math.sin(t * Math.PI) * 0.5);
-      const shrink = THREE.MathUtils.lerp(1, FOLDED_SCALE, t);
-      mesh.scale.setScalar(shrink);
-      (mesh.material as THREE.MeshStandardMaterial).color.set(
-        flight.product.labelColor ?? "#6b7079"
-      );
+      const grow = THREE.MathUtils.lerp(FLIGHT_START_SCALE, 1, t);
+      mesh.scale.copy(shape.scale).multiplyScalar(grow);
     }
     for (let i = flights.current.length; i < MAX_FLIGHTS; i++) {
       const mesh = pool.current[i];
@@ -147,47 +162,58 @@ export function CartLoad() {
     }
 
     // ---- settled contents ----
-    const mesh = stack.current;
-    if (!mesh) return;
     for (let i = 0; i < MAX_STACK; i++) {
-      if (i >= count) {
-        dummy.scale.setScalar(0);
-        dummy.position.set(0, -50, 0);
-        dummy.rotation.set(0, 0, 0);
-      } else {
-        basketSlot(i, point);
-        dummy.position.copy(point);
-        dummy.rotation.set(0, cartState.heading + (i % 2 ? 0.06 : -0.05), 0);
-        // Squash and rebound for a quarter second after landing.
-        const age = clock.current - (landedAt.current[i] ?? -9);
-        const pop = age < 0.28 ? 1 - Math.sin((age / 0.28) * Math.PI) * 0.34 : 1;
-        dummy.scale.set(FOLDED_SCALE / pop, FOLDED_SCALE * pop, FOLDED_SCALE / pop);
+      const mesh = stack.current[i];
+      if (!mesh) continue;
+      const product = i < count ? contents[i] : undefined;
+      if (!product) {
+        mesh.visible = false;
+        continue;
       }
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
+
+      const shape = shapeFor(productForm(template, product));
+      dress(mesh, shape, product);
+      basketSlot(i, shape.height, point);
+      mesh.visible = true;
+      mesh.position.copy(point);
+      mesh.rotation.set(0, cartState.heading + (i % 2 ? 0.14 : -0.11), 0);
+
+      // Squash and rebound for a quarter second after landing.
+      const age = clock.current - (landedAt.current[i] ?? -9);
+      const pop = age < 0.28 ? 1 - Math.sin((age / 0.28) * Math.PI) * 0.34 : 1;
+      dummy.scale.copy(shape.scale);
+      mesh.scale.set(
+        dummy.scale.x / pop,
+        dummy.scale.y * pop,
+        dummy.scale.z / pop
+      );
     }
-    mesh.instanceMatrix.needsUpdate = true;
   });
 
   return (
     <group>
-      <instancedMesh
-        ref={stack}
-        args={[foldedGeo, undefined, MAX_STACK]}
-        frustumCulled={false}
-        castShadow
-      >
-        <meshStandardMaterial roughness={0.9} />
-      </instancedMesh>
+      {Array.from({ length: MAX_STACK }, (_, i) => (
+        <mesh
+          key={`held-${i}`}
+          ref={(m) => {
+            stack.current[i] = m;
+          }}
+          visible={false}
+          frustumCulled={false}
+          castShadow
+        >
+          <meshStandardMaterial roughness={0.86} />
+        </mesh>
+      ))}
 
       {Array.from({ length: MAX_FLIGHTS }, (_, i) => (
         <mesh
-          key={i}
+          key={`flight-${i}`}
           ref={(m) => {
             pool.current[i] = m;
           }}
-          geometry={teeGeo}
           visible={false}
+          frustumCulled={false}
           castShadow
         >
           <meshStandardMaterial roughness={0.86} />
@@ -198,17 +224,89 @@ export function CartLoad() {
 }
 
 /**
- * World position of basket slot n: two garments per layer, front to back,
+ * Put a product's body and face on a pooled mesh.
+ *
+ * Swapping a map on a material needs a shader recompile, so the current one is
+ * compared first: this runs on every basket item on every frame.
+ */
+function dress(mesh: THREE.Mesh, shape: Shape, product: Product) {
+  if (mesh.geometry !== shape.geometry) mesh.geometry = shape.geometry;
+
+  const material = mesh.material as THREE.MeshStandardMaterial;
+  const dims = FORM_DIMS[shape.garment ? "folded" : "box"];
+  const map = shape.garment
+    ? null
+    : getLabelTexture(product, dims.labelW / dims.labelH);
+
+  if (material.map !== map) {
+    material.map = map;
+    material.needsUpdate = true;
+  }
+  // A photo carries its own colour; a bare garment silhouette needs tinting.
+  material.color.set(map ? "#ffffff" : product.labelColor ?? "#6b7079");
+}
+
+/**
+ * Geometry and normalised scale per form, built once and shared.
+ *
+ * Two unit bodies cover every shelf silhouette, exactly as the shelf itself
+ * does, so nothing new is downloaded to put a product in a trolley.
+ */
+function useShapes() {
+  return useMemo(() => {
+    const box = new THREE.BoxGeometry(1, 1, 1);
+    const cyl = new THREE.CylinderGeometry(0.5, 0.5, 1, 18);
+    const tee = teeGeometry();
+    const folded = foldedGeometry();
+    const cache = new Map<ProductForm, Shape>();
+
+    return (form: ProductForm): Shape => {
+      const hit = cache.get(form);
+      if (hit) return hit;
+
+      let shape: Shape;
+      if (form === "hanging") {
+        shape = {
+          geometry: tee,
+          scale: new THREE.Vector3(0.42, 0.42, 0.42),
+          height: 0.1,
+          garment: true,
+        };
+      } else if (form === "folded") {
+        shape = {
+          geometry: folded,
+          scale: new THREE.Vector3(1.2, 1.2, 1.2),
+          height: 0.07,
+          garment: true,
+        };
+      } else {
+        const dims = FORM_DIMS[form];
+        const norm = ITEM_SIZE / Math.max(dims.w, dims.h, dims.d);
+        shape = {
+          geometry: dims.shape === "cyl" ? cyl : box,
+          scale: new THREE.Vector3(dims.w * norm, dims.h * norm, dims.d * norm),
+          height: dims.h * norm,
+          garment: false,
+        };
+      }
+      cache.set(form, shape);
+      return shape;
+    };
+  }, []);
+}
+
+/**
+ * World position of basket slot n: three items per layer, front to back,
  * stacking upward and rotating with the cart so the load rides along.
  */
-function basketSlot(index: number, out: THREE.Vector3) {
+function basketSlot(index: number, height: number, out: THREE.Vector3) {
   const layer = Math.floor(index / PER_LAYER);
   const col = index % PER_LAYER;
 
   out.set(
-    0,
-    CART.loadFloor + 0.04 + layer * LAYER_HEIGHT,
-    (col - 0.5) * 0.3
+    (index % 2 ? 1 : -1) * 0.04,
+    CART.loadFloor + layer * LAYER_HEIGHT + height / 2,
+    (col - (PER_LAYER - 1) / 2) * 0.23
   );
   out.applyAxisAngle(THREE.Object3D.DEFAULT_UP, cartState.heading);
   out.add(cartState.position);
