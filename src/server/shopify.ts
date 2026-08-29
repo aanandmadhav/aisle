@@ -3,6 +3,7 @@ import {
   normaliseShopify,
   type ShopifyMeta,
   type ShopifyProduct,
+  type SourceCollection,
 } from "@/data/normalise";
 
 /**
@@ -20,6 +21,24 @@ const TIMEOUT_MS = 12_000;
 
 /** Live enough for a demo, cheap enough to survive being shared. */
 export const STORE_REVALIDATE = 300;
+
+/**
+ * How many of a store's own collections to read.
+ *
+ * Each one costs a request, and past a handful they stop being categories and
+ * start being campaigns. The room only has room for seven aisles anyway.
+ */
+const MAX_COLLECTIONS = 16;
+
+/**
+ * Collections that describe a promotion rather than a kind of product.
+ *
+ * "Best Sellers" is a real collection and a terrible aisle sign, because the
+ * shopper cannot tell what is down it. These are skipped so the aisles are
+ * named after what they hold.
+ */
+const GENERIC_COLLECTION =
+  /(^all$|^shop all$|all products|frontpage|home ?page|best[ -]?sell|fan.?favou?rite|featured|new arrivals|^new$|sale|clearance|gift ?cards?|everything|bundle deals|carousel|landing ?page|\bmanual\b|\btax\b|\d+ ?%|black friday|cyber monday|back to school|\bdeals?\b|\bpage\b)/i;
 
 export type StoreFetchCode =
   | "bad_domain"
@@ -142,6 +161,63 @@ async function fetchProducts(domain: string): Promise<ShopifyProduct[]> {
   return all;
 }
 
+/**
+ * The store's own collections, which is what a merchant actually means by a
+ * category. Best effort: a storefront that will not serve these still opens,
+ * it just falls back to product_type and then to reading the titles.
+ */
+async function fetchCollections(domain: string): Promise<SourceCollection[]> {
+  let list: { handle?: string; title?: string }[];
+  try {
+    const data = (await getJson(
+      `https://${domain}/collections.json?limit=250`,
+      STORE_REVALIDATE
+    )) as { collections?: { handle?: string; title?: string }[] };
+    list = data?.collections ?? [];
+  } catch {
+    return [];
+  }
+
+  const usable = list
+    .filter(
+      (c) =>
+        c.handle &&
+        c.title &&
+        !GENERIC_COLLECTION.test(c.title) &&
+        !GENERIC_COLLECTION.test(c.handle)
+    )
+    // Shortest names first. Shopify returns collections alphabetically, and
+    // taking the first dozen of those picked "Acquisition Landing Page
+    // Carousel" over "Coffee". A category is named in one or two words; a
+    // campaign needs a sentence, so length sorts them apart for free.
+    .sort((a, b) => {
+      const words = a.title!.split(/\s+/).length - b.title!.split(/\s+/).length;
+      return words !== 0 ? words : a.title!.length - b.title!.length;
+    })
+    .slice(0, MAX_COLLECTIONS);
+
+  const loaded = await Promise.all(
+    usable.map(async (c) => {
+      try {
+        const data = (await getJson(
+          `https://${domain}/collections/${c.handle}/products.json?limit=250`,
+          STORE_REVALIDATE
+        )) as { products?: ShopifyProduct[] };
+        return {
+          title: c.title!.trim(),
+          productIds: (data?.products ?? []).map((p) => String(p.handle || p.id)),
+        };
+      } catch {
+        return null;
+      }
+    })
+  );
+
+  return loaded.filter(
+    (c): c is SourceCollection => c !== null && c.productIds.length > 0
+  );
+}
+
 export interface LoadedStore {
   store: StoreData;
   /** What the fetch actually saw, for the builder's progress readout. */
@@ -154,13 +230,21 @@ export async function loadStore(
   templateId?: string
 ): Promise<LoadedStore> {
   const domain = cleanDomain(input);
-  // The catalogue is the only required call, so it leads and meta rides along.
-  const [products, meta] = await Promise.all([
+  // The catalogue is the only required call. Meta and the collection list are
+  // both optional, so they ride along and a failure in either is survivable.
+  const [products, meta, collections] = await Promise.all([
     fetchProducts(domain),
     fetchMeta(domain),
+    fetchCollections(domain),
   ]);
 
-  const store = normaliseShopify({ domain, products, meta, templateId });
+  const store = normaliseShopify({
+    domain,
+    products,
+    meta,
+    collections,
+    templateId,
+  });
 
   return {
     store,

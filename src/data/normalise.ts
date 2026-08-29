@@ -35,6 +35,13 @@ export interface ShopifyProduct {
   images?: { src?: string }[];
 }
 
+/** One of the store's own collections, with the products it holds. */
+export interface SourceCollection {
+  title: string;
+  /** Product handles, matching the id this module gives a Product. */
+  productIds: string[];
+}
+
 /** /meta.json, which every storefront publishes and nobody documents. */
 export interface ShopifyMeta {
   name?: string;
@@ -58,6 +65,25 @@ const MAX_AISLES = 7;
 const MIN_PER_AISLE = 3;
 
 const OVERFLOW_TITLE = "More";
+
+/**
+ * Feed entries that are not merchandise.
+ *
+ * Nearly every Shopify catalogue carries a few: Route's shipping protection, a
+ * gift card, an extended warranty. They have no photo worth showing and no
+ * shelf they belong on, and one of them standing in an aisle is the detail
+ * that makes the whole room look automated.
+ */
+const NOT_MERCHANDISE =
+  /(gift\s?card|package protection|shipping protection|route insurance|^insurance$|warranty|tip\b|donation)/i;
+
+function isMerchandise(p: ShopifyProduct, price: number): boolean {
+  if (NOT_MERCHANDISE.test(p.title ?? "")) return false;
+  if (NOT_MERCHANDISE.test(p.product_type ?? "")) return false;
+  // A zero-price entry is a draft, a builder helper or a placeholder. There is
+  // no honest way to merchandise it, and "$0.00" on a shelf edge reads broken.
+  return price > 0;
+}
 
 /**
  * Category names derived from the product itself, for the very common case of
@@ -91,16 +117,21 @@ const CATEGORY_RULES: [RegExp, string][] = [
  * actually reads, so the body only has to be the right rough shape.
  */
 const FORM_RULES: [RegExp, ProductForm][] = [
-  [/(hoodie|sweatshirt|jacket|shirt|\btee\b|t-shirt|dress|top\b)/, "hanging"],
-  [/(cheesecake|gateau|torte|\bcake\b|entremet|pastry|pastries|cupcake|tart)/, "cake"],
-  [/(hamper|gift box|gifting|combo|bundle|assort|\bpack of\b)/, "shoebox"],
+  [/(hoodie|sweatshirt|jacket|shirt|\btees?\b|t-shirt|dress|apparel|tank top|crop top)/, "hanging"],
+  // Multipacks first: "Mystery Box of Four Cake Jars" is a box, not a
+  // jar and not a cake, and every later rule would get it wrong.
+  [/(mystery box|box of|pack of|\bpacks?\b|\bbundle\b|sampler|\bcombo\b|hamper|gift box|assort)/, "shoebox"],
+  // Then jars, above cake, because a dessert sold in a jar says both words and
+  // the jar is the thing that stands on the shelf.
+  [/\bjars?\b/, "jar"],
+  [/(cheesecake|gateau|torte|\bcakes?\b|entremet|pastry|pastries|cupcake|tart)/, "cake"],
   [/(rum|whisky|whiskey|vodka|gin|wine|liqueur|brandy|juice|soda|syrup|oil|sauce|bottle|flask)/, "bottle"],
   [/(\bcan\b|cola|sparkling)/, "can"],
-  [/(jam|honey|preserve|spread|pickle|butter|jar)/, "jar"],
-  [/(\btin\b|\btub\b|candle|balm|ghee)/, "tin"],
+  [/(jam|honey|preserve|spread|pickle|butter)/, "jar"],
+  [/(\btins?\b|\btubs?\b|candles?|balm|ghee|mugs?|tumblers?|\bcups?\b)/, "tin"],
   [/(granola|mix\b|powder|pouch|refill|masala)/, "pouch"],
-  [/(brownie|\bbar\b|slab|bark|chocolate)/, "bar"],
-  [/(cookie|biscuit|cracker|cereal|\bbox\b|truffle|praline)/, "box"],
+  [/(brownie|\bbars?\b|slab|bark|chocolate|waffle|cookie|biscuit|cracker)/, "bar"],
+  [/(cereal|\bbox\b|truffle|praline)/, "box"],
 ];
 
 /** Which room a catalogue is dressed in, scored from what it sells. */
@@ -150,9 +181,59 @@ const PALETTE_CYCLE = [
   "#2f4f4a",
 ];
 
-function haystack(p: ShopifyProduct): string {
-  const tags = Array.isArray(p.tags) ? p.tags.join(" ") : p.tags ?? "";
-  return `${p.title ?? ""} ${p.product_type ?? ""} ${tags}`.toLowerCase();
+/**
+ * The words a product is classified by.
+ *
+ * Tags are included for category and excluded for shape, which is not an
+ * inconsistency. Plenty of stores leave product_type empty and put the only
+ * category signal in the tags, so dropping them entirely collapsed two test
+ * catalogues into a single unnamed aisle. But tags are also marketing copy: a
+ * "Top Sellers" tag turned every best-selling cake jar into a hanging garment,
+ * because the apparel rule matched the word top. A tag is a decent hint about
+ * what a thing is for and a terrible one about what it looks like.
+ *
+ * The brand is stripped either way. Shops put their own name in every product
+ * title, so "Acme Rum Cake Coffee Mug" matched the cake rule and stood on
+ * the shelf as a cake carton. Take the brand out and it is plainly a mug.
+ */
+function haystack(
+  p: ShopifyProduct,
+  brand?: RegExp,
+  withTags = false
+): string {
+  const tags = withTags
+    ? Array.isArray(p.tags)
+      ? p.tags.join(" ")
+      : (p.tags ?? "")
+    : "";
+  const raw = `${p.title ?? ""} ${p.product_type ?? ""} ${tags}`.toLowerCase();
+  return (brand ? raw.replace(brand, " ") : raw).replace(/\s+/g, " ").trim();
+}
+
+/**
+ * A matcher for the shop's own name, longest form first so the full brand is
+ * removed before a shorter fragment of it can be.
+ */
+function brandPattern(names: (string | undefined)[]): RegExp | undefined {
+  const forms = new Set<string>();
+  for (const name of names) {
+    const base = (name ?? "")
+      .toLowerCase()
+      .replace(/\b(llc|inc|ltd|co|company)\b\.?/g, "")
+      .replace(/[^a-z0-9\s]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    // A one-word brand is too likely to be an ordinary noun to strip safely.
+    if (base.split(" ").length < 2) continue;
+    forms.add(base);
+    // Shops write both "Acme Rum Cakes" and "Acme Rum Cake".
+    if (base.endsWith("s")) forms.add(base.slice(0, -1));
+    else forms.add(`${base}s`);
+  }
+  if (forms.size === 0) return undefined;
+  const sorted = [...forms].sort((a, b) => b.length - a.length);
+  const escaped = sorted.map((f) => f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return new RegExp(`\\b(?:${escaped.join("|")})\\b`, "g");
 }
 
 const SMALL_WORDS = new Set(["to", "of", "and", "the", "for", "with", "in", "on", "by"]);
@@ -199,7 +280,9 @@ function typeIsUseful(products: ShopifyProduct[]): boolean {
   }
   if (typed === 0 || counts.size < 3) return false;
   const top = Math.max(...counts.values());
-  return top / typed <= 0.6;
+  // Loose on purpose. A focused shop legitimately has one category carrying
+  // most of the range; only a label on virtually everything is meaningless.
+  return top / typed <= 0.85;
 }
 
 /**
@@ -219,25 +302,95 @@ function vendorIsUseful(products: ShopifyProduct[]): boolean {
   return Math.max(...counts.values()) / named <= 0.6;
 }
 
+/**
+ * Which of the merchant's own collections a product should be shelved under.
+ *
+ * The largest one it belongs to, not the smallest. A product sits in a broad
+ * category and several curations at once, and picking the narrowest scattered
+ * a shop's twenty-one cake jars across four campaign collections. The broad
+ * one is the aisle; the curations are merchandising on top of it.
+ *
+ * A collection holding most of the shop is not a category either, by the same
+ * argument that rejects a product_type stamped on everything.
+ */
+function shelfByCollection(
+  collections: SourceCollection[],
+  total: number
+): Map<string, string> {
+  const byProduct = new Map<string, string>();
+  const cap = Math.max(MIN_PER_AISLE, total * 0.55);
+
+  const ranked = collections
+    .filter((c) => c.productIds.length <= cap)
+    .sort((a, b) => b.productIds.length - a.productIds.length);
+
+  for (const collection of ranked) {
+    for (const id of collection.productIds) {
+      if (!byProduct.has(id)) byProduct.set(id, collection.title);
+    }
+  }
+  return byProduct;
+}
+
 function categoryOf(
   p: ShopifyProduct,
   useType: boolean,
-  useVendor: boolean
+  useVendor: boolean,
+  shelved: Map<string, string>,
+  brand?: RegExp
 ): string {
+  // A meaningful product_type is the merchant saying what a thing is, and it
+  // beats a collection list, which is often mostly campaigns. Collections come
+  // next, because they are still the merchant's own words and they are the
+  // only signal at all in a store that never fills the type field in.
   const type = useType ? (p.product_type ?? "").trim() : "";
   if (type && !/^(default|none|n\/a)$/i.test(type)) return tidyType(type);
 
-  const hay = haystack(p);
+  const own = shelved.get(String(p.handle || p.id));
+  if (own) return own;
+
+  const hay = haystack(p, brand, true);
   for (const [test, title] of CATEGORY_RULES) if (test.test(hay)) return title;
 
   const vendor = useVendor ? (p.vendor ?? "").trim() : "";
   return vendor ? titleCase(vendor) : OVERFLOW_TITLE;
 }
 
-function formOf(p: ShopifyProduct): ProductForm {
-  const hay = haystack(p);
+function matchForm(p: ShopifyProduct, brand?: RegExp): ProductForm | null {
+  const hay = haystack(p, brand);
   for (const [test, form] of FORM_RULES) if (test.test(hay)) return form;
-  return "box";
+  return null;
+}
+
+/**
+ * What an unrecognised product should look like in this particular shop.
+ *
+ * A store that sells cake in jars sells almost everything in jars, including
+ * the four products whose titles never say so. Falling back to the shape the
+ * catalogue mostly uses is a better guess than falling back to a generic box.
+ */
+function fallbackForm(products: ShopifyProduct[], brand?: RegExp): ProductForm {
+  const counts = new Map<ProductForm, number>();
+  let matched = 0;
+  for (const p of products) {
+    const form = matchForm(p, brand);
+    if (!form || form === "hanging" || form === "shoebox") continue;
+    matched++;
+    counts.set(form, (counts.get(form) ?? 0) + 1);
+  }
+  // Two matches out of seventeen products is not evidence. Player One had a
+  // water bottle and a tumbler, and every unrecognised streetwear tee was
+  // shelved as a bottle on the strength of it.
+  if (matched < 5 || matched < products.length * 0.15) return "box";
+  let best: ProductForm = "box";
+  let top = 0;
+  for (const [form, n] of counts) {
+    if (n > top) {
+      top = n;
+      best = form;
+    }
+  }
+  return top / matched >= 0.3 ? best : "box";
 }
 
 function colourOf(title: string, index: number): string {
@@ -298,7 +451,7 @@ function disambiguate(products: Product[]) {
 export function pickTemplate(products: ShopifyProduct[]): string {
   const scores = new Map<string, number>();
   for (const p of products.slice(0, 120)) {
-    const hay = haystack(p);
+    const hay = haystack(p, undefined, true);
     for (const [test, id, weight] of TEMPLATE_SIGNALS) {
       if (test.test(hay)) scores.set(id, (scores.get(id) ?? 0) + weight);
     }
@@ -318,6 +471,8 @@ export interface NormaliseInput {
   domain: string;
   products: ShopifyProduct[];
   meta?: ShopifyMeta | null;
+  /** The store's own collections, when the storefront served them. */
+  collections?: SourceCollection[];
   /** Overrides the auto-picked room. */
   templateId?: string;
   handle?: string;
@@ -327,12 +482,16 @@ export function normaliseShopify({
   domain,
   products,
   meta,
+  collections: source = [],
   templateId,
   handle,
 }: NormaliseInput): StoreData {
   const currency = (meta?.currency ?? "USD").toUpperCase();
   const useType = typeIsUseful(products);
   const useVendor = vendorIsUseful(products);
+  const brand = brandPattern([meta?.name, products[0]?.vendor]);
+  const defaultForm = fallbackForm(products, brand);
+  const shelved = shelfByCollection(source, products.length);
   const buckets = new Map<string, Product[]>();
   let index = 0;
 
@@ -347,8 +506,10 @@ export function normaliseShopify({
     const title = (raw.title ?? "").trim();
     if (!title) continue;
 
-    const collection = categoryOf(raw, useType, useVendor);
     const price = money(source[0].price);
+    if (!isMerchandise(raw, price)) continue;
+
+    const collection = categoryOf(raw, useType, useVendor, shelved, brand);
     const compareAt = money(source[0].compare_at_price);
 
     const product: Product = {
@@ -364,7 +525,7 @@ export function normaliseShopify({
       labelColor: colourOf(title, index++),
       labelInk: "#f6efe6",
       labelNote: variantNote(source),
-      form: formOf(raw),
+      form: matchForm(raw, brand) ?? defaultForm,
       available: sellable.length > 0,
       variants: source.map((v) => ({
         id: String(v.id),

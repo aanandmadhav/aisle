@@ -11,6 +11,8 @@ import type {
 import { FORM_DIMS } from "./forms";
 
 export const BOARD_THICKNESS = 0.035;
+/** The item width a template's `facings` count is written for. */
+export const FACING_REFERENCE_WIDTH = 0.22;
 /** Clear space between one product's size run and the next. */
 export const SEGMENT_GAP = 0.44;
 /** Margin at each end of a rail so the runs are not jammed against the posts. */
@@ -151,9 +153,14 @@ export function buildMerchandising(
           const product = products[cursor % products.length];
           cursor++;
 
-          const form = template.formFor
+          const chosen = template.formFor
             ? template.formFor(product)
             : product.form ?? template.defaultForm;
+          // A shelf-only room has nothing to hang a garment from. A folded
+          // stack would be correct retail but it shows only a sliver of label,
+          // so a merch tee became a saturated block of invented colour. Stand
+          // it on the shelf as a faced pack instead and let the photo work.
+          const form = chosen === "hanging" ? "box" : chosen;
           const dims = FORM_DIMS[form];
 
           const y =
@@ -166,7 +173,12 @@ export function buildMerchandising(
 
           const gap = dims.w + 0.018;
           const usable = Math.max(1, Math.floor(slotSpan / gap));
-          const count = Math.min(facings, usable);
+          // Facings are a count in the template, but shelf density is really
+          // about width: three cake cartons fill a slot and three cake jars
+          // leave it looking half stocked. Scale the count so a narrow item
+          // gets more of them and the shelf reads evenly filled either way.
+          const scaled = Math.round(facings * (FACING_REFERENCE_WIDTH / dims.w));
+          const count = Math.min(Math.max(1, scaled), usable);
 
           for (let f = 0; f < count; f++) {
             const z = zCentre + (f - (count - 1) / 2) * gap;
