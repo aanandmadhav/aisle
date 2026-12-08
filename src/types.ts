@@ -26,6 +26,8 @@ export interface ProductVariant {
 }
 
 export interface Product {
+  /** Reviewed, browser-ready GLB. Never inferred from a product photo at runtime. */
+  modelUrl?: string;
   id: string;
   /** Shopify variant id of the default variant. Drives the checkout permalink. */
   variantId: string;

@@ -21,6 +21,7 @@ interface ShopState {
   hasMoved: boolean;
   /** True while the trolley is parked within reach of the checkout counter. */
   atCounter: boolean;
+  picked: Record<string, number>;
   /** Set on the first drag, so the "how to look around" note can retire. */
   hasLooked: boolean;
 
@@ -35,6 +36,7 @@ interface ShopState {
   markMoved: () => void;
   markLooked: () => void;
   setAtCounter: (at: boolean) => void;
+  recordPickup: (product: Product, qty: number) => void;
 }
 
 export const useShop = create<ShopState>((set) => ({
@@ -45,11 +47,15 @@ export const useShop = create<ShopState>((set) => ({
   cartOpen: false,
   hasMoved: false,
   atCounter: false,
+  picked: {},
   hasLooked: false,
 
   add: (product, qty = 1, variant) =>
     set((s) => {
       // Two sizes of the same shirt are two lines, not one.
+      if (product.available === false || variant?.available === false || !Number.isInteger(qty) || qty < 1) return s;
+      if (product.variants?.length && !variant) variant = product.variants.find(v => v.available);
+      if (product.variants?.length && !variant) return s;
       const key = lineKey({ product, qty, variant });
       const existing = s.cart.find((l) => lineKey(l) === key);
       const cart = existing
@@ -77,6 +83,7 @@ export const useShop = create<ShopState>((set) => ({
   markMoved: () => set({ hasMoved: true }),
   markLooked: () => set({ hasLooked: true }),
   setAtCounter: (atCounter) => set({ atCounter }),
+  recordPickup: (product, qty) => set(s => ({picked:{...s.picked,[product.id]:(s.picked[product.id]??0)+qty}})),
 }));
 
 /** Stable identity for a cart line: a product in one particular size. */
@@ -89,7 +96,7 @@ export function cartCount(cart: CartLine[]): number {
 }
 
 export function cartSubtotal(cart: CartLine[]): number {
-  return cart.reduce((n, l) => n + l.qty * l.product.price, 0);
+  return cart.reduce((n, l) => n + l.qty * (l.variant?.price ?? l.product.price), 0);
 }
 
 /**

@@ -43,23 +43,16 @@ export default async function LiveStorePage({
         : "Something went wrong reading that store.";
 
     return (
-      <main className="flex min-h-dvh items-center px-6">
-        <div className="mx-auto max-w-lg">
-          <p className="font-mono text-[11px] uppercase tracking-[0.28em] text-[#ff2e6e]">
-            Nothing to walk into
-          </p>
-          <h1 className="mt-4 text-[30px] font-semibold tracking-[-0.02em] text-white">
-            {message}
-          </h1>
-          <p className="mt-4 text-[15px] leading-relaxed text-white/50">
+      <main className="marketing-page store-error">
+        <div>
+          <span>Nothing to walk into</span>
+          <h1>{message}</h1>
+          <p>
             Aisle reads the catalogue feed a Shopify storefront already
             publishes. A store on another platform, or one still behind a
             password, has nothing for it to read.
           </p>
-          <Link
-            href="/build"
-            className="mt-8 inline-block rounded-full bg-white px-7 py-3.5 text-[14px] font-semibold text-[#05060a]"
-          >
+          <Link href="/build" className="solid-button">
             Try another address
           </Link>
         </div>
