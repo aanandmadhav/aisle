@@ -1,3 +1,5 @@
+import { publicFetch } from "./public-fetch";
+import modelManifest from "../../model-manifest.json";
 import type { StoreData } from "@/types";
 import {
   normaliseShopify,
@@ -88,40 +90,34 @@ export function cleanDomain(input: string): string {
 }
 
 async function getJson(url: string, revalidate: number): Promise<unknown> {
-  let res: Response;
   try {
-    res = await fetch(url, {
-      headers: {
-        // Identify honestly. A storefront owner reading their logs should be
-        // able to tell what asked and why.
-        "User-Agent": "Aisle/1.0 (+https://aisle.mediamen.services)",
-        Accept: "application/json",
-      },
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-      next: { revalidate },
-    });
-  } catch {
-    throw new StoreFetchError("unreachable", "That store did not answer in time.");
+    const res = await publicFetch(url);
+    if (res.status === 401 || res.status === 403 || res.url.includes("/password")) throw new StoreFetchError("password", "That store is password protected.");
+    if (res.status !== 200) throw new StoreFetchError("not_shopify", `The store answered ${res.status}.`);
+    return JSON.parse(res.body.toString("utf8"));
+  } catch(error) {
+    if (error instanceof StoreFetchError) throw error;
+    throw new StoreFetchError("unreachable", "Could not read a public Shopify catalogue at that address. Check the domain or try another store.");
   }
+}
 
-  // A storefront behind Shopify's password page redirects the feed away, and
-  // a parked domain answers with a marketing page. Both arrive as HTML.
-  if (res.status === 401 || res.status === 403 || res.url.includes("/password")) {
-    throw new StoreFetchError("password", "That store is password protected.");
-  }
-  if (!res.ok) {
-    throw new StoreFetchError("not_shopify", `The store answered ${res.status}.`);
-  }
-
-  const text = await res.text();
+async function fetchBrand(domain: string): Promise<{logo?: string; currency?: string}> {
   try {
-    return JSON.parse(text);
-  } catch {
-    throw new StoreFetchError(
-      "not_shopify",
-      "No public Shopify catalogue at that address."
-    );
-  }
+    const response = await publicFetch(`https://${domain}`, 3 * 1024 * 1024);
+    if(response.status !== 200) return {};
+    const html = response.body.toString("utf8");
+    let logo: string | undefined;
+    for(const match of html.matchAll(/<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+      try {
+        const data = JSON.parse(match[1]);
+        const nodes = Array.isArray(data) ? data : [data, ...(data["@graph"] ?? [])];
+        for(const node of nodes) { const candidate = typeof node?.logo === "string" ? node.logo : node?.logo?.url; if(candidate) logo = new URL(candidate,`https://${domain}`).href; }
+      } catch {}
+    }
+    const currency = html.match(/Shopify\.currency\s*=\s*\{[^}]*["']active["']\s*:\s*["']([A-Z]{3})["']/)?.[1];
+    if(logo && !logo.startsWith("https://")) logo=undefined;
+    return {logo,currency};
+  } catch { return {}; }
 }
 
 async function fetchMeta(domain: string): Promise<ShopifyMeta | null> {
@@ -232,20 +228,27 @@ export async function loadStore(
   const domain = cleanDomain(input);
   // The catalogue is the only required call. Meta and the collection list are
   // both optional, so they ride along and a failure in either is survivable.
-  const [products, meta, collections] = await Promise.all([
+  const [products, meta, collections, brand] = await Promise.all([
     fetchProducts(domain),
     fetchMeta(domain),
     fetchCollections(domain),
+    fetchBrand(domain),
   ]);
 
   const store = normaliseShopify({
     domain,
     products,
-    meta,
+    meta: { ...meta, currency: meta?.currency ?? brand.currency ?? "USD" },
     collections,
     templateId,
   });
 
+  if (brand.logo) store.branding = { logo: brand.logo };
+  const manifest = modelManifest as Record<string, Record<string, string>>;
+  for (const collection of store.collections) for (const product of collection.products) {
+    const asset = manifest[domain]?.[product.id];
+    if (asset?.startsWith("/models/") && asset.endsWith(".glb") && !asset.includes("..")) product.modelUrl = asset;
+  }
   return {
     store,
     stats: {
