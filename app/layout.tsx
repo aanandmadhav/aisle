@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 const DESCRIPTION =
-  "Aisle turns a Shopify catalogue into a shop floor people walk through. No 3D work, no app install, no API token, and checkout stays on Shopify.";
+  "Aisle turns a Shopify catalogue into a shop floor people walk through. Preview your public catalogue in a 3D showroom, with assisted brand styling and Shopify checkout.";
 
 /** Set NEXT_PUBLIC_SITE_URL once the subdomain is decided; OG images need it absolute. */
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://aisle.mediamen.services";
@@ -14,14 +14,14 @@ export const metadata: Metadata = {
   openGraph: {
     title: "Aisle, walk-in stores for Shopify",
     description: DESCRIPTION,
-    images: ["/marketing/hero-aisle.webp"],
+    images: ["/marketing/hero-showroom.jpg"],
     type: "website",
   },
   twitter: {
     card: "summary_large_image",
     title: "Aisle, walk-in stores for Shopify",
     description: DESCRIPTION,
-    images: ["/marketing/hero-aisle.webp"],
+    images: ["/marketing/hero-showroom.jpg"],
   },
 };
 
@@ -36,7 +36,7 @@ export default function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en">
-      <body className="bg-[#05060a] text-white">{children}</body>
+      <body className="bg-[#849782] text-[#20372a]">{children}</body>
     </html>
   );
 }
